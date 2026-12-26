@@ -37,25 +37,85 @@ selector then keeps neighbouring tokens consistent.
 
 ### Measured speed
 
-In the `tsplash` engine (int8 decoder weights) with 7 proposals, on an M5 Pro (20 GPU cores), macOS 27.0.1, 2026-12-26.
+In the `tsplash` engine (int8 weights) with 7 proposals, on a MacBook Pro with an M5 Pro (20 GPU cores) and
+64 GB of memory, macOS 27.0.1, 2026-12-26.
 Milliseconds per recording; the total includes the encoder, which a draft does not speed up.
 
 | Model | Recording | Batch | Decoder, plain | Decoder, draft | Total, plain | Total, draft | Total speedup |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2B | English, 35.3 s | 1 | 119.7 | 32.0 | 233.8 | **145.2** | 1.61x |
-| 2B | Chinese, 31.1 s | 1 | 79.7 | 20.2 | 162.4 | **102.3** | 1.59x |
-| 2B | FLEURS, 28 clips | 1 | 62.9 | 19.5 | 114.3 | **70.9** | 1.61x |
-| 2B | English, 35.3 s | 8 | 35.2 | 17.6 | 144.9 | **127.5** | 1.14x |
-| 2B | Chinese, 31.1 s | 8 | 15.0 | 9.1 | 94.0 | **88.2** | 1.07x |
-| Nano | English, 35.3 s | 1 | 67.2 | 25.4 | 97.5 | **56.0** | 1.74x |
-| Nano | Chinese, 31.1 s | 1 | 45.3 | 16.3 | 66.4 | **37.5** | 1.77x |
-| Nano | FLEURS, 28 clips | 1 | 35.3 | 13.6 | 49.1 | **27.3** | 1.80x |
-| Nano | English, 35.3 s | 8 | 19.8 | 13.8 | 46.7 | **40.6** | 1.15x |
-| Nano | Chinese, 31.1 s | 8 | 8.5 | 7.3 | 26.6 | **25.4** | 1.05x |
+| 2B | English, 35.3 s | 1 | 120.1 | 31.9 | 225.0 | **135.7** | 1.66x |
+| 2B | Chinese, 31.1 s | 1 | 83.0 | 20.5 | 164.0 | **100.8** | 1.63x |
+| 2B | FLEURS, 28 clips | 1 | 64.6 | 20.8 | 113.3 | **72.1** | 1.57x |
+| 2B | English, 35.3 s | 8 | 37.5 | 17.6 | 140.4 | **118.3** | 1.19x |
+| 2B | Chinese, 31.1 s | 8 | 16.5 | 9.3 | 96.7 | **86.2** | 1.12x |
+| Nano | English, 35.3 s | 1 | 68.7 | 26.4 | 98.3 | **55.4** | 1.77x |
+| Nano | Chinese, 31.1 s | 1 | 45.3 | 16.5 | 66.8 | **38.3** | 1.74x |
+| Nano | FLEURS, 28 clips | 1 | 35.4 | 13.7 | 48.3 | **26.3** | 1.84x |
+| Nano | English, 35.3 s | 8 | 20.1 | 14.2 | 45.8 | **39.9** | 1.15x |
+| Nano | Chinese, 31.1 s | 8 | 8.5 | 7.3 | 26.6 | **25.5** | 1.04x |
 
 Medians of 6 runs; the FLEURS rows are means over 28 test clips in 14 languages, 2 runs each. The transcripts were the
-same with and without the draft in every run. 11 and 15 proposals were slower than 7 in every row. The model cards take
+same with and without the draft in every run. Of 7, 11 and 15 proposals, 7 were the
+fastest in every row but the 2B's FLEURS one, where 15 took 68.5 ms. The model cards take
 these numbers from [docs/engine-results.json](docs/engine-results.json).
+
+### Memory
+
+On the same Mac; transcribe.cpp (`fcdf11ce`, Q8_0) has no draft and is there for comparison.
+
+| Model | Recording | Batch | Engine | Footprint, GB | Metal, GB |
+| --- | --- | ---: | --- | ---: | ---: |
+| 2B | English, 35.3 s | 1 | tsplash | 2.63 | 2.36 |
+| 2B | English, 35.3 s | 1 | tsplash, draft | 2.67 | 2.41 |
+| 2B | English, 35.3 s | 1 | transcribe.cpp | 0.25 | 2.62 |
+| 2B | Chinese, 31.1 s | 1 | tsplash | 2.63 | 2.36 |
+| 2B | Chinese, 31.1 s | 1 | tsplash, draft | 2.66 | 2.41 |
+| 2B | Chinese, 31.1 s | 1 | transcribe.cpp | 0.25 | 2.61 |
+| 2B | Chinese, 31.1 s | 8 | tsplash | 2.93 | 2.62 |
+| 2B | Chinese, 31.1 s | 8 | tsplash, draft | 2.97 | 2.67 |
+| 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 0.28 | 2.61 |
+| Nano | English, 35.3 s | 1 | tsplash | 0.89 | 0.64 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 0.93 | 0.68 |
+| Nano | English, 35.3 s | 1 | transcribe.cpp | 0.21 | 0.77 |
+| Nano | Chinese, 31.1 s | 1 | tsplash | 0.89 | 0.64 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 0.94 | 0.68 |
+| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 0.22 | 0.76 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 1.06 | 0.78 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 1.09 | 0.82 |
+| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 0.27 | 0.76 |
+
+**Footprint** is the process's peak memory as macOS counts it, loading included. It leaves out weights used straight
+from a mapped file, as transcribe.cpp does; **Metal**, the peak of all GPU buffers, includes them. The two overlap,
+so do not add them.
+
+### GPU power
+
+**These were measured before the encoder moved from BF16 to int8.** **GPU peak** is the highest average power over
+500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 96 to
+100% in every row.
+
+| Model | Recording | Batch | Engine | GPU peak, W | GPU energy, J |
+| --- | --- | ---: | --- | ---: | ---: |
+| 2B | English, 35.3 s | 1 | tsplash | 26.6 | 6.13 |
+| 2B | English, 35.3 s | 1 | tsplash, draft | 31.9 | 4.56 |
+| 2B | English, 35.3 s | 1 | transcribe.cpp | 27.0 | 9.16 |
+| 2B | Chinese, 31.1 s | 1 | tsplash | 29.6 | 4.89 |
+| 2B | Chinese, 31.1 s | 1 | tsplash, draft | 37.3 | 3.81 |
+| 2B | Chinese, 31.1 s | 1 | transcribe.cpp | 26.5 | 7.13 |
+| 2B | Chinese, 31.1 s | 8 | tsplash | 44.7 | 3.75 |
+| 2B | Chinese, 31.1 s | 8 | tsplash, draft | 44.9 | 3.85 |
+| 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 28.2 | 7.37 |
+| Nano | English, 35.3 s | 1 | tsplash | 22.1 | 2.15 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 23.2 | 1.34 |
+| Nano | English, 35.3 s | 1 | transcribe.cpp | 18.1 | 3.09 |
+| Nano | Chinese, 31.1 s | 1 | tsplash | 23.4 | 1.56 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 27.9 | 1.02 |
+| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 20.3 | 2.38 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 33.1 | 0.86 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 38.8 | 0.98 |
+| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 21.9 | 2.47 |
+
+A draft adds about 40 MB. It saved energy one recording at a time, and cost slightly more in a batch of 8.
 
 ### Accepted tokens
 
@@ -82,7 +142,7 @@ proposer: its best path is not a usable transcript, so it gains nothing.
 | **All** | **6.51** | **6.04** |
 | CTC baseline, all | 1.00 | 1.00 |
 
-**Estimated** decoder speedup by number of proposals, from pass times in MLX (BF16, M5 Pro, one clip), including the
+**Estimated** decoder speedup by number of proposals, from pass times in MLX (BF16, M5 Pro with 64 GB, one clip), including the
 draft's cost. The table above has the engine's measurements:
 
 | Proposals | 2B | Nano |

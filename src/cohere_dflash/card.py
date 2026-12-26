@@ -58,12 +58,28 @@ def engine_table(rows):
     return "\n".join(out)
 
 
+def memory_table(rows):
+    out = ["| Recording | Batch | Engine | Footprint, GB | Metal, GB |", "| --- | ---: | --- | ---: | ---: |"]
+    out += [f"| {rec} | {batch} | {engine} | {foot / 1000:.2f} | {metal / 1000:.2f} |"
+            for rec, batch, engine, foot, metal in rows]
+    return "\n".join(out)
+
+
+def power_table(rows):
+    out = ["| Recording | Batch | Engine | GPU peak, W | GPU energy, J |", "| --- | ---: | --- | ---: | ---: |"]
+    out += [f"| {rec} | {batch} | {engine} | {watts:.1f} | {joules:.2f} |"
+            for rec, batch, engine, watts, joules in rows]
+    return "\n".join(out)
+
+
 def card(name, out):
     config = json.loads((out / "config.json").read_text())
     draft, ctc = read(EVAL / f"{name}-dflash-test.json"), read(EVAL / f"{name}-ctc-test.json")
     cost = json.loads((EVAL / f"{name}-cost.json").read_text())
     run = json.loads((EVAL / f"{name}-run.json").read_text())
-    engine = json.loads(ENGINE.read_text())[name]
+    results = json.loads(ENGINE.read_text())
+    engine, machine = results[name], results["machine"]
+    except_row = " but the FLEURS one, where 15 took 68.5 ms" if name == "2b" else ""
     left_out = len(json.loads(OVERLAP.read_text()))
     train, test = hours("train"), hours("test")
     repo, revision = TARGETS[name]
@@ -117,18 +133,39 @@ By source: {by_source}.
 
 ## Measured speedup
 
-In the [tsplash](https://github.com/pycxxx/tsplash) engine (C++ and Metal, int8 decoder weights)
-with 7 proposals, on an Apple M5 Pro, macOS 27.0.1,
+In the [tsplash](https://github.com/pycxxx/tsplash) engine (C++ and Metal, int8 weights)
+with 7 proposals, on a {machine}, macOS 27.0.1,
 2026-12-26. Milliseconds per recording; the total includes the encoder, which a draft does not speed up.
 
 {engine_table(engine)}
 
 Medians of 6 runs; the FLEURS row is the mean over 28 test clips in 14 languages, 2 runs each. The transcripts were
-the same with and without the draft in every run. 11 and 15 proposals were slower than 7 in every row, so use 7 there.
+the same with and without the draft in every run. Of 7, 11 and 15 proposals, 7 were
+the fastest in every row{except_row}.
+
+## Memory
+
+On the same Mac; transcribe.cpp (`fcdf11ce`, Q8_0) has no draft and is there for comparison.
+
+{memory_table(results["memory"][name])}
+
+**Footprint** is the process's peak memory as macOS counts it, loading included. It leaves out weights used straight
+from a mapped file, as transcribe.cpp does; **Metal**, the peak of all GPU buffers, includes them. The two overlap,
+so do not add them.
+
+## GPU power
+
+**These were measured before the encoder moved from BF16 to int8.** **GPU peak** is the highest average power over
+500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 96 to
+100% in every row.
+
+{power_table(results["power"][name])}
+
+The draft adds about 40 MB. It saved energy one recording at a time, and cost slightly more in a batch of 8.
 
 ## Estimated decoder speedup by number of proposals
 
-**Estimates from MLX, not engine measurements.** Pass times are from MLX in BF16 on an Apple M5 Pro, for one
+**Estimates from MLX, not engine measurements.** Pass times are from MLX in BF16 on an Apple M5 Pro with 64 GB, for one
 clip; one-token decoding took {cost['one_token_ms']:.2f} ms per token. It covers the decoder only, not the encoder,
 and an optimized engine has other costs.
 
@@ -148,7 +185,7 @@ Training, development and test audio come from the datasets' own separate splits
 ## Limits
 
 - Trained and tested on read speech. Expect fewer accepted tokens on spontaneous, noisy, long or code-switched audio.
-- Speed was measured on one Mac (M5 Pro) only. In batches the gain is much smaller.
+- Speed was measured on one Mac (M5 Pro, 64 GB) only. In batches the gain is much smaller.
 - The training set is small ({sum(train.values()):.0f} hours) next to what such drafts are usually trained on.
 
 ## License

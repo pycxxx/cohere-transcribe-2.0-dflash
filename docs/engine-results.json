@@ -1,17 +1,69 @@
 {
+  "machine": "MacBook Pro with an Apple M5 Pro (20 GPU cores) and 64 GB of memory",
   "columns": ["recording", "batch", "decoder_plain_ms", "decoder_draft_ms", "total_plain_ms", "total_draft_ms"],
   "2b": [
-    ["English, 35.3 s", 1, 119.7, 32.0, 233.8, 145.2],
-    ["Chinese, 31.1 s", 1, 79.7, 20.2, 162.4, 102.3],
-    ["FLEURS, 28 clips", 1, 62.9, 19.5, 114.3, 70.9],
-    ["English, 35.3 s", 8, 35.2, 17.6, 144.9, 127.5],
-    ["Chinese, 31.1 s", 8, 15.0, 9.1, 94.0, 88.2]
+    ["English, 35.3 s", 1, 120.1, 31.9, 225.0, 135.7],
+    ["Chinese, 31.1 s", 1, 83.0, 20.5, 164.0, 100.8],
+    ["FLEURS, 28 clips", 1, 64.6, 20.8, 113.3, 72.1],
+    ["English, 35.3 s", 8, 37.5, 17.6, 140.4, 118.3],
+    ["Chinese, 31.1 s", 8, 16.5, 9.3, 96.7, 86.2]
   ],
   "nano": [
-    ["English, 35.3 s", 1, 67.2, 25.4, 97.5, 56.0],
-    ["Chinese, 31.1 s", 1, 45.3, 16.3, 66.4, 37.5],
-    ["FLEURS, 28 clips", 1, 35.3, 13.6, 49.1, 27.3],
-    ["English, 35.3 s", 8, 19.8, 13.8, 46.7, 40.6],
-    ["Chinese, 31.1 s", 8, 8.5, 7.3, 26.6, 25.4]
-  ]
+    ["English, 35.3 s", 1, 68.7, 26.4, 98.3, 55.4],
+    ["Chinese, 31.1 s", 1, 45.3, 16.5, 66.8, 38.3],
+    ["FLEURS, 28 clips", 1, 35.4, 13.7, 48.3, 26.3],
+    ["English, 35.3 s", 8, 20.1, 14.2, 45.8, 39.9],
+    ["Chinese, 31.1 s", 8, 8.5, 7.3, 26.6, 25.5]
+  ],
+  "memory_columns": ["recording", "batch", "engine", "footprint_mb", "metal_mb"],
+  "memory": {
+    "2b": [
+      ["English, 35.3 s", 1, "tsplash", 2633, 2364],
+      ["English, 35.3 s", 1, "tsplash, draft", 2665, 2406],
+      ["English, 35.3 s", 1, "transcribe.cpp", 250, 2618],
+      ["Chinese, 31.1 s", 1, "tsplash", 2626, 2364],
+      ["Chinese, 31.1 s", 1, "tsplash, draft", 2657, 2406],
+      ["Chinese, 31.1 s", 1, "transcribe.cpp", 250, 2608],
+      ["Chinese, 31.1 s", 8, "tsplash", 2929, 2621],
+      ["Chinese, 31.1 s", 8, "tsplash, draft", 2972, 2667],
+      ["Chinese, 31.1 s", 8, "transcribe.cpp", 279, 2608]
+    ],
+    "nano": [
+      ["English, 35.3 s", 1, "tsplash", 894, 640],
+      ["English, 35.3 s", 1, "tsplash, draft", 929, 682],
+      ["English, 35.3 s", 1, "transcribe.cpp", 214, 771],
+      ["Chinese, 31.1 s", 1, "tsplash", 894, 640],
+      ["Chinese, 31.1 s", 1, "tsplash, draft", 937, 682],
+      ["Chinese, 31.1 s", 1, "transcribe.cpp", 219, 762],
+      ["Chinese, 31.1 s", 8, "tsplash", 1057, 776],
+      ["Chinese, 31.1 s", 8, "tsplash, draft", 1095, 822],
+      ["Chinese, 31.1 s", 8, "transcribe.cpp", 266, 762]
+    ]
+  },
+  "power_columns": ["recording", "batch", "engine", "gpu_peak_w", "gpu_j_per_recording"],
+  "power_note": "measured before the encoder moved from BF16 to int8",
+  "power": {
+    "2b": [
+      ["English, 35.3 s", 1, "tsplash", 26.6, 6.13],
+      ["English, 35.3 s", 1, "tsplash, draft", 31.9, 4.56],
+      ["English, 35.3 s", 1, "transcribe.cpp", 27.0, 9.16],
+      ["Chinese, 31.1 s", 1, "tsplash", 29.6, 4.89],
+      ["Chinese, 31.1 s", 1, "tsplash, draft", 37.3, 3.81],
+      ["Chinese, 31.1 s", 1, "transcribe.cpp", 26.5, 7.13],
+      ["Chinese, 31.1 s", 8, "tsplash", 44.7, 3.75],
+      ["Chinese, 31.1 s", 8, "tsplash, draft", 44.9, 3.85],
+      ["Chinese, 31.1 s", 8, "transcribe.cpp", 28.2, 7.37]
+    ],
+    "nano": [
+      ["English, 35.3 s", 1, "tsplash", 22.1, 2.15],
+      ["English, 35.3 s", 1, "tsplash, draft", 23.2, 1.34],
+      ["English, 35.3 s", 1, "transcribe.cpp", 18.1, 3.09],
+      ["Chinese, 31.1 s", 1, "tsplash", 23.4, 1.56],
+      ["Chinese, 31.1 s", 1, "tsplash, draft", 27.9, 1.02],
+      ["Chinese, 31.1 s", 1, "transcribe.cpp", 20.3, 2.38],
+      ["Chinese, 31.1 s", 8, "tsplash", 33.1, 0.86],
+      ["Chinese, 31.1 s", 8, "tsplash, draft", 38.8, 0.98],
+      ["Chinese, 31.1 s", 8, "transcribe.cpp", 21.9, 2.47]
+    ]
+  }
 }
