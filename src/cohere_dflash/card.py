@@ -58,6 +58,17 @@ def engine_table(rows):
     return "\n".join(out)
 
 
+def faster(theirs, ours):
+    return f"{100 * (theirs / ours - 1):.0f}% ({theirs / ours:.1f}x)"
+
+
+def versus_table(rows):
+    out = ["| Recording | Batch | tsplash | tsplash with this draft |", "| --- | ---: | ---: | ---: |"]
+    out += [f"| {rec} | {batch} | {faster(cpp, plain)} | **{faster(cpp, draft)}** |"
+            for rec, batch, cpp, plain, draft in rows]
+    return "\n".join(out)
+
+
 def memory_table(rows):
     out = ["| Recording | Batch | Engine | Footprint, GB | Metal, GB |", "| --- | ---: | --- | ---: | ---: |"]
     out += [f"| {rec} | {batch} | {engine} | {foot / 1000:.2f} | {metal / 1000:.2f} |"
@@ -119,6 +130,13 @@ build/tsplash --model target --draft draft recording.wav
 | Draft layers | {config['num_hidden_layers']}, reading the K/V of target layers {config['target_layers']} (0-based) |
 | Parameters | {size / 2e6:.1f} M ({size / 1e6:.0f} MB, BF16) |
 | Weights start from | The target's decoder layers |
+
+## Faster than transcribe.cpp by
+
+{versus_table(results["versus"][name])}
+
+Faster means speed: 100% faster is half the time. Total time to transcribe a recording against transcribe.cpp
+`fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
 
 ## Tokens per verification pass
 

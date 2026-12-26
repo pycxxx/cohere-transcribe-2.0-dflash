@@ -35,6 +35,23 @@ selector then keeps neighbouring tokens consistent.
 
 ## Results
 
+### Compared with transcribe.cpp
+
+One recording at a time, tsplash with a draft is **172 to 183% faster than transcribe.cpp** on the 2B and
+**225 to 233% faster** on Nano; without a draft, 68 to 71% and 83 to 88%.
+
+| Model | Recording | Batch | tsplash | tsplash with a draft |
+| --- | --- | ---: | ---: | ---: |
+| 2B | English, 35.3 s | 1 | 68% (1.7x) | **183% (2.8x)** |
+| 2B | Chinese, 31.1 s | 1 | 71% (1.7x) | **172% (2.7x)** |
+| 2B | Chinese, 31.1 s | 8 | 193% (2.9x) | **209% (3.1x)** |
+| Nano | English, 35.3 s | 1 | 83% (1.8x) | **225% (3.2x)** |
+| Nano | Chinese, 31.1 s | 1 | 88% (1.9x) | **233% (3.3x)** |
+| Nano | Chinese, 31.1 s | 8 | 353% (4.5x) | **373% (4.7x)** |
+
+Faster means speed: 100% faster is half the time. Total time to transcribe a recording against transcribe.cpp
+`fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
+
 ### Measured speed
 
 In the `tsplash` engine (int8 weights) with 7 proposals, on a MacBook Pro with an M5 Pro (20 GPU cores) and
