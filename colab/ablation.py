@@ -4,8 +4,10 @@ All variants train at once on one GPU. Runs are kept in KEEP/ablation, apart fro
 VM goes on from there. The VM releases itself at the end, on an error, when nothing has happened for STALL minutes,
 and after LIMIT hours.
 """
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,9 +27,10 @@ OPTIONS = {
     "D": ["--conv", "--rank", "256"],
     "E": ["--conv", "--rank", "256", "--context", "1,2,3,4,5,6"],       # a context pass, as in DFlash 2
 }
-RUNS = E("RUN_VARIANTS", "A-0 D-0 E-0 A-1").split()                         # variant-seed
-STALL, LIMIT = 30, float(E("RUN_LIMIT", "2"))
+RUNS = E("RUN_VARIANTS", "A-0 D-0 E-0").split()                         # variant-seed
+STALL, LIMIT = 15, float(E("RUN_LIMIT", "2"))       # hours; 5 on an L4, which costs under a third of an A100
 OUT = KEEP / "ablation"
+SHARE = float(E("RUN_SHARE", "0.6"))       # of the training packs; 20,000 steps read about 320,000 clips
 COLAB = "google.colab" in sys.modules or Path("/content").exists()
 env = os.environ | {"PYTHONPATH": str(WORK / "src"), "HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONWARNINGS": "ignore",
                     "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
@@ -53,9 +56,11 @@ def release():
 
 
 def copy(src, dst):
+    """In plain reads: one large request, as `copyfile` makes, has Drive's client hold the whole file in memory."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".tmp")
-    shutil.copyfile(src, tmp)
+    with open(src, "rb") as a, open(tmp, "wb") as b:
+        shutil.copyfileobj(a, b, 8 << 20)
     tmp.replace(dst)
 
 
@@ -99,22 +104,41 @@ def finish(p):
         raise RuntimeError(f"{p.name}: exit {code}")
 
 
+def memory(field):
+    if not Path("/proc/meminfo").exists():
+        return 32e9
+    return int(re.search(field + r":\s+(\d+)", Path("/proc/meminfo").read_text())[1]) * 1024
+
+
 def restore():
     root = Path("data/features") / TARGET
     files = [f for f in (KEEP / root).glob("*/*") if f.suffix in (".feat", ".scale", ".jsonl")]
     if not files:
         raise RuntimeError(f"no features in {KEEP / root}")
+    # Batches are read at random, so the training packs should fit in memory: take the same share of every language.
+    packs = {}
+    for f in files:
+        if f.suffix == ".feat" and f.parent.name == "train":
+            packs.setdefault(f.stem.rsplit("_", 1)[1], []).append(f)
+    room, full = memory("MemTotal") * 0.7, sum(f.stat().st_size for v in packs.values() for f in v)
+    share, chosen = min(1.0, SHARE, room / full), set()
+    for v in packs.values():
+        v.sort(key=lambda f: hashlib.md5(f.stem.encode()).hexdigest())
+        chosen.update(f.stem for f in v[: max(1, round(len(v) * share))])
+    files = [f for f in files if f.parent.name != "train" or f.stem in chosen]
+    say(f"training on {len(chosen)} of {sum(map(len, packs.values()))} packs; {memory('MemTotal') / 1e9:.0f} GB memory")
     todo = [(f, WORK / f.relative_to(KEEP)) for f in files]
     todo += [(f, WORK / "runs" / f.relative_to(OUT / "runs")) for f in (OUT / "runs").glob("*/*/*") if f.suffix != ".tmp"]
     todo.append((KEEP / "overlap.json", WORK / "data/overlap.json"))
     todo = [(a, b) for a, b in todo if not b.exists() or b.stat().st_size != a.stat().st_size]
     size, done, t = sum(a.stat().st_size for a, _ in todo), 0, time.time()
     say(f"restoring {len(todo)} files, {size / 1e9:.1f} GB")
-    with ThreadPoolExecutor(12) as pool:
+    with ThreadPoolExecutor(3) as pool:
         for i, n in enumerate(pool.map(lambda x: copy(*x) or x[1].stat().st_size, todo)):
             done += n
-            if i % 60 == 59:
-                say(f"restored {done / 1e9:.1f} GB, {done / 1e6 / (time.time() - t):.0f} MB/s")
+            if i % 20 == 19:
+                say(f"restored {done / 1e9:.1f} GB, {done / 1e6 / (time.time() - t):.0f} MB/s, "
+                    f"{memory('MemAvailable') / 1e9:.0f} GB of memory free")
     say(f"restored in {time.time() - t:.0f} s")
 
 
@@ -130,8 +154,14 @@ def keep_runs():
 
 
 def main():
+    global LIMIT
     OUT.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=watchdog, daemon=True).start()
+    if COLAB:
+        gpu = subprocess.check_output("nvidia-smi --query-gpu=name --format=csv,noheader", shell=True, text=True).strip()
+        if "L4" in gpu:
+            LIMIT = 5.0
+        say(gpu, f"up to {LIMIT:.0f} h")
     restore()
     train = []
     for run in RUNS:
