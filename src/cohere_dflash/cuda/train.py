@@ -53,9 +53,11 @@ def loss_fn(draft, ctx, decay):
     slots = labels.shape[-1]
     z = draft.hidden_packed(h, emb, pos, self_kv, cross_kv, cm, slots)
     base = F.linear(z, table)
+    full = base
     prev = torch.cat([anchors[..., None], labels[..., :-1]], -1)
-    sel = draft.selector
-    full = base + F.linear(sel.prev_embed[prev] * sel.gate_proj(z), sel.next_embed)
+    if draft.options["selector"]:
+        sel = draft.selector
+        full = base + F.linear(sel.prev_embed[prev] * sel.gate_proj(z), sel.next_embed)
     w = valid * torch.exp(-torch.arange(slots, device=z.device) / decay)
     norm = w.sum().clamp_min(1)
 
@@ -63,13 +65,14 @@ def loss_fn(draft, ctx, decay):
         return (F.cross_entropy(x.float().flatten(0, -2), labels.flatten(), reduction="none") * w.flatten()).sum() / norm
 
     hit = ((full.argmax(-1) == labels) * valid).sum((0, 1)) / valid.sum((0, 1)).clamp_min(1)
-    return ce(full) + 0.3 * ce(base), hit.detach()
+    return ce(full) + (0.3 * ce(base) if draft.options["selector"] else 0), hit.detach()
 
 
 @torch.no_grad()
-def evaluate(target, draft, data, blocks=48):
+def evaluate(target, draft, data, blocks=48, slots=None):
     """{(pack, lang, mode): [tokens, passes]}, as `evaluate.evaluate`."""
-    slots, layers, dec = draft.config["num_proposals"], draft.config["target_layers"], target.decoder
+    slots = slots or draft.config["num_proposals"]
+    layers, dec = draft.config["target_layers"], target.decoder
     total, order = defaultdict(lambda: [0, 0]), sorted(range(len(data.items)), key=lambda i: data.items[i][0]["frames"])
     for s in range(0, len(order), 24):
         for mode in MODES:
@@ -116,6 +119,9 @@ def main():
     a.add_argument("--seed", type=int, default=0)
     a.add_argument("--conv", action="store_true")
     a.add_argument("--context", help="target layers whose outputs are fused, instead of their K/V")
+    a.add_argument("--no-cross", action="store_true", help="the draft does not see the encoder's output")
+    a.add_argument("--dflash", type=int, choices=(1, 2), help="z-lab's design: a masked, bidirectional block and fused "
+                   "context; 1 has no selector, 2 adds the convolution")
     a.add_argument("--init", type=Path, help="start from this draft instead of the target's layers")
     a = a.parse_args()
 
@@ -126,9 +132,13 @@ def main():
         draft = load(a.init)
         assert draft.config["target_layers"] == layers
     else:
-        draft = Draft(default_config(a.target, target.config, layers, a.slots, a.rank, **(
-            {"conv": a.conv, "context_layers": a.context and [int(x) for x in a.context.split(",")]}
-            if a.conv or a.context else {})))
+        options = {"conv": a.conv, "cross": not a.no_cross,
+                   "context_layers": a.context and [int(x) for x in a.context.split(",")]}
+        if a.dflash:
+            options |= {"masked": True, "bidirectional": True, "conv": a.dflash == 2, "selector": a.dflash == 2}
+            assert a.context
+        plain = not (a.conv or a.context or a.no_cross)
+        draft = Draft(default_config(a.target, target.config, layers, a.slots, a.rank, **({} if plain else options)))
         draft.warm_start(target.decoder)
     draft.to(target.device)
     data, dev = Features(a.target, "train"), Features(a.target, "dev")

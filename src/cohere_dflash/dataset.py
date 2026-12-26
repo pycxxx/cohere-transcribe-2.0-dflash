@@ -25,7 +25,11 @@ class Features:
             if not OVERLAP.exists():
                 raise SystemExit(f"{OVERLAP} is missing: run `python -m cohere_dflash.overlap {target}` first")
             drop = {tuple(x) for x in json.loads(OVERLAP.read_text())}
+        if split == "spon":     # the cloud run's test packs: spontaneous sources only
+            drop = {tuple(x) for x in json.loads(Path("data/overlap_spon.json").read_text())}
         for f in sorted((root / target / split).glob("*.jsonl")):
+            if split == "spon" and f.stem.split("_")[0] in ("cv", "fleurs", "mls"):
+                continue
             if packs and f.stem not in packs or not f.stat().st_size:
                 continue
             feat = np.memmap(f.with_suffix(".feat"), np.int8, "r").reshape(-1, 1024)

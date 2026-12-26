@@ -19,9 +19,12 @@ def main():
     name, split, out, drafts = sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4:]
     target, data, result = Target(name, encoder=False), Features(name, split), {}
     for d in drafts:
-        total = evaluate(target, load(d if Path(d).exists() else snapshot_download(d)).to(target.device), data)
+        draft = load(d if Path(d).exists() else snapshot_download(d)).to(target.device)
+        few = evaluate(target, draft, data, slots=7)
+        total = evaluate(target, draft, data)
         result[d] = {"/".join(k): v for k, v in total.items()}
-        print(d, split, f"{ratio(total):.3f}", flush=True)
+        result[d + "@7"] = {"/".join(k): v for k, v in few.items()}
+        print(d, split, f"{ratio(total):.3f}", f"with 7 proposals {ratio(few):.3f}", flush=True)
         for kind, spoken in (("read", False), ("spontaneous", True)):
             t = {k: v for k, v in total.items() if k[0].startswith(("yodas", "vox", "peoples")) == spoken}
             if t:

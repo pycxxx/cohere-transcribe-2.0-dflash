@@ -338,7 +338,10 @@ def features(waves, device=DEVICE):
     return (mel - mean) / (std + EPSILON) * m, n
 
 
-OPTIONS = {"conv": False, "context_layers": None, "cross": True, "bidirectional": False}
+# `masked`: the block is the anchor's row and one mask token's row per proposal, as in DFlash.
+OPTIONS = {"conv": False, "context_layers": None, "cross": True, "bidirectional": False, "masked": False,
+           "selector": True}
+MASK = 254      # <|spltoken33|>, which the target never uses
 GROUP = 16      # channels that share a dynamic coefficient
 
 
@@ -405,12 +408,16 @@ class Draft(nn.Module):
         super().__init__()
         self.config = config
         d, k, s = config["hidden_size"], config["num_proposals"], config["selector"]
-        self.slot_embed = nn.Parameter(torch.zeros(k, d))
-        self.context_proj = nn.Linear(2 * d, d, bias=False)
+        o = self.options = OPTIONS | config.get("ablation", {})
+        if o["masked"]:
+            self.register_buffer("mask_embed", torch.zeros(d))
+        else:
+            self.slot_embed = nn.Parameter(torch.zeros(k, d))
+            self.context_proj = nn.Linear(2 * d, d, bias=False)
         self.layers = nn.ModuleList(DecoderLayer(config, cross_kv=False) for _ in config["target_layers"])
         self.final_norm = RMSNorm(d, config["rms_norm_eps"])
-        self.selector = Selector(config["vocab_size"], d, s["rank"])
-        o = self.options = config.get("ablation", OPTIONS)
+        if o["selector"]:
+            self.selector = Selector(config["vocab_size"], d, s["rank"])
         if not o["cross"]:
             for layer in self.layers:
                 del layer.cross_norm, layer.cross_attention
@@ -441,8 +448,11 @@ class Draft(nn.Module):
     def warm_start(self, decoder):
         """Start as the target's own layers, with the anchor's embedding as every slot's input."""
         d = self.config["hidden_size"]
-        self.context_proj.weight.copy_(torch.cat([torch.zeros(d, d), torch.eye(d)], 1))
-        self.slot_embed.normal_(std=1e-3)
+        if self.options["masked"]:
+            self.mask_embed.copy_(decoder.embedding.weight[MASK])
+        else:
+            self.context_proj.weight.copy_(torch.cat([torch.zeros(d, d), torch.eye(d)], 1))
+            self.slot_embed.normal_(std=1e-3)
         for mine, m in zip(self.layers, self.config["target_layers"]):
             theirs = decoder.layers[m].state_dict()
             mine.load_state_dict({k: theirs[k] for k in mine.state_dict()})
@@ -462,7 +472,11 @@ class Draft(nn.Module):
         if self.options["context_layers"]:
             self_kv = self.context_kv(self_kv)
         b, n, d = h.shape
-        x = self.context_proj(torch.cat([h, anchor_embed], -1))[:, :, None] + self.slot_embed[:slots]
+        if self.options["masked"]:
+            x = torch.cat([anchor_embed[:, :, None], self.mask_embed.expand(b, n, slots, d)], 2)
+            slots += 1
+        else:
+            x = self.context_proj(torch.cat([h, anchor_embed], -1))[:, :, None] + self.slot_embed[:slots]
         x = x.reshape(b, n * slots, d)
         p, i = self_kv[0][0].shape[2], torch.arange(n * slots, device=h.device)
         past = (torch.arange(p, device=h.device) < positions[..., None]).repeat_interleave(slots, 1)
@@ -486,12 +500,14 @@ class Draft(nn.Module):
                 x = x + self.around(j, "cross", layer.cross_norm(x),
                                     partial(layer.cross_attention, k=k, v=v, mask=cross_mask), block)
             x = x + self.around(j, "ffn", layer.ffn_norm(x), layer.ffn, block)
-        return self.final_norm(x).reshape(b, n, slots, d)
+        return self.final_norm(x).reshape(b, n, slots, d)[:, :, int(self.options["masked"]):]
 
     def select(self, z, logits, anchor):
         """Greedy path through the top candidates. z [N, S, D], logits [N, S, V], anchor [N] -> [N, S]."""
+        if not self.options["selector"]:
+            return logits.argmax(-1)
         base, cand = logits.float().topk(self.config["selector"]["top_k"], -1)
-        gate, prev, out = self.selector.gate_proj(z.to(self.slot_embed.dtype)), anchor, []
+        gate, prev, out = self.selector.gate_proj(z.to(self.final_norm.weight.dtype)), anchor, []
         for s in range(z.shape[1]):
             g = self.selector.prev_embed[prev] * gate[:, s]
             score = base[:, s] + (self.selector.next_embed[cand[:, s]] * g[:, None]).sum(-1)
