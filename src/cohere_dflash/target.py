@@ -348,5 +348,5 @@ def _extractor():
 def features(waves):
     """Log-mel features of 16 kHz mono float32 arrays, as the release's extractor (dither included)."""
     f = _extractor()(waves, sampling_rate=16000, return_tensors="np")
-    assert len(f["input_features"]) == len(waves), "clips must be at most 30 s"
+    assert len(f["input_features"]) == len(waves), "clips must be at most 35 s"
     return mx.array(f["input_features"]), mx.array(f["attention_mask"].sum(-1).astype("int32"))

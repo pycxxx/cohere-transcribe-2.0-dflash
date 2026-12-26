@@ -113,8 +113,8 @@ def read(b):
     return x if sr == 16000 else soxr.resample(x, sr, 16000)
 
 
-def usable(x, low=1.0):
-    return low * 16000 <= len(x) <= MAX_S * 16000 and np.abs(x).max() > 0.005
+def usable(x, low=1.0, high=MAX_S):
+    return low * 16000 <= len(x) <= high * 16000 and np.abs(x).max() > 0.005
 
 
 def tar_members(source, path):

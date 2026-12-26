@@ -4,7 +4,6 @@ import json
 import random
 from pathlib import Path
 
-import mlx.core as mx
 import numpy as np
 
 MODES = ("verbatim", "clean")
@@ -20,7 +19,7 @@ class Features:
                 raise SystemExit(f"{OVERLAP} is missing: run `python -m cohere_dflash.overlap {target}` first")
             drop = {tuple(x) for x in json.loads(OVERLAP.read_text())}
         for f in sorted((root / target / split).glob("*.jsonl")):
-            if packs and f.stem not in packs:
+            if packs and f.stem not in packs or not f.stat().st_size:
                 continue
             feat = np.memmap(f.with_suffix(".feat"), np.int8, "r").reshape(-1, 1024)
             scale = np.fromfile(f.with_suffix(".scale"), np.float32)
@@ -49,8 +48,9 @@ class Features:
         rng.shuffle(out)
         return [[(i, rng.choice(MODES)) for i in b] for b in out]
 
-    def load(self, batch, dtype=mx.bfloat16):
-        """bridged [B, T, D], frame counts, ids [B, N] (prompt then tokens, padded with 2), token counts, prompt size"""
+    def arrays(self, batch):
+        """int8 frames [B, T, D], their scales [B, T, 1], frame counts, ids [B, N] (prompt then tokens, padded
+        with 2), token counts, prompt size"""
         rows = [self.items[i] for i, _ in batch]
         t = -(-max(r["frames"] for r, _, _ in rows) // 32) * 32
         q = np.zeros((len(rows), t, 1024), np.int8)
@@ -64,6 +64,12 @@ class Features:
         for b, x in enumerate(seqs):
             ids[b, : len(x)] = x
         plen = len(rows[0][0]["prompt"][MODES[0]])
-        bridged = (mx.array(q).astype(mx.float32) * mx.array(s)).astype(dtype)
-        return (bridged, mx.array([r["frames"] for r, _, _ in rows]), mx.array(ids),
-                np.array([len(x) - plen for x in seqs]), plen)
+        return q, s, np.array([r["frames"] for r, _, _ in rows]), ids, np.array([len(x) - plen for x in seqs]), plen
+
+    def load(self, batch, dtype=None):
+        """bridged [B, T, D], frame counts, ids, token counts, prompt size, for MLX"""
+        import mlx.core as mx
+
+        q, s, frames, ids, counts, plen = self.arrays(batch)
+        bridged = (mx.array(q).astype(mx.float32) * mx.array(s)).astype(dtype or mx.bfloat16)
+        return bridged, mx.array(frames), mx.array(ids), counts, plen

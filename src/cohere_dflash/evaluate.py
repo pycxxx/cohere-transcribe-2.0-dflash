@@ -14,6 +14,7 @@ import mlx.core as mx
 import numpy as np
 
 from . import gpu
+from .accept import ratio, walk
 from .dataset import MODES, Features
 from .draft import load
 from .target import Target, cross_mask
@@ -39,21 +40,6 @@ def proposals(target, draft, data, batch, slots, blocks=48):
     return np.concatenate(parts, axis=1), counts
 
 
-def walk(tokens, props):
-    """Tokens committed by each verification pass, given proposals after every token."""
-    i, passes, end = 0, [], len(tokens) - 1
-    while i < end:
-        n = 0
-        for t in props[i]:
-            if i + 1 + n > end or t != tokens[i + 1 + n]:
-                break
-            n += 1
-        step = min(n + 1, end - i)
-        passes.append(step)
-        i += step
-    return passes
-
-
 def sweep(target, draft, data, counts):
     """{slots: {(pack, lang, mode): [tokens, passes]}}. The slots are causal, so one pass serves every count."""
     total = {c: defaultdict(lambda: [0, 0]) for c in counts}
@@ -77,13 +63,6 @@ def evaluate(target, draft, data, slots=None):
     """{(pack, lang, mode): [tokens, passes]}"""
     slots = slots or draft.config["num_proposals"]
     return sweep(target, draft, data, [slots])[slots]
-
-
-def ratio(total, source=None, lang=None, mode=None):
-    """Tokens per pass over the packs that match."""
-    t = [v for (pack, la, mo), v in total.items()
-         if source in (None, pack.split("_")[0]) and lang in (None, la) and mode in (None, mo)]
-    return sum(v[0] for v in t) / max(1, sum(v[1] for v in t))
 
 
 def report(total):
