@@ -10,6 +10,13 @@ MODES = ("verbatim", "clean")
 OVERLAP = Path("data/overlap.json")     # test clips whose sentence is also in training; see overlap.py
 
 
+def rows(target: str, split: str, root=Path("data/features")):
+    """The labels alone."""
+    for f in sorted((root / target / split).glob("*.jsonl")):
+        for line in open(f):
+            yield json.loads(line) | {"pack": f.stem}
+
+
 class Features:
     def __init__(self, target: str, split: str, packs=None, root=Path("data/features"), overlap=False):
         self.items = []

@@ -2,11 +2,11 @@
   "machine": "MacBook Pro with an Apple M5 Pro (20 GPU cores) and 64 GB of memory",
   "columns": ["recording", "batch", "decoder_plain_ms", "decoder_draft_ms", "total_plain_ms", "total_draft_ms"],
   "2b": [
-    ["English, 35.3 s", 1, 120.1, 31.9, 225.0, 135.7],
-    ["Chinese, 31.1 s", 1, 83.0, 20.5, 164.0, 100.8],
-    ["FLEURS, 28 clips", 1, 64.6, 20.8, 113.3, 72.1],
-    ["English, 35.3 s", 8, 37.5, 17.6, 140.4, 118.3],
-    ["Chinese, 31.1 s", 8, 16.5, 9.3, 96.7, 86.2]
+    ["English, 35.3 s", 1, 122.2, 27.1, 228.1, 132.4],
+    ["Chinese, 31.1 s", 1, 80.9, 19.1, 160.1, 98.7],
+    ["FLEURS, 28 clips", 1, 64.6, 16.2, 112.8, 64.4],
+    ["English, 35.3 s", 8, 35.7, 14.9, 136.7, 116.1],
+    ["Chinese, 31.1 s", 8, 15.2, 8.6, 91.4, 84.7]
   ],
   "nano": [
     ["English, 35.3 s", 1, 68.7, 26.4, 98.3, 55.4],
@@ -18,9 +18,9 @@
   "versus_columns": ["recording", "batch", "transcribe_cpp_total_ms", "tsplash_total_ms", "tsplash_draft_total_ms"],
   "versus": {
     "2b": [
-      ["English, 35.3 s", 1, 383.9, 228.7, 135.7],
-      ["Chinese, 31.1 s", 1, 274.2, 160.8, 100.8],
-      ["Chinese, 31.1 s", 8, 266.0, 90.9, 86.2]
+      ["English, 35.3 s", 1, 383.9, 228.7, 132.4],
+      ["Chinese, 31.1 s", 1, 274.2, 160.8, 98.7],
+      ["Chinese, 31.1 s", 8, 266.0, 90.9, 84.7]
     ],
     "nano": [
       ["English, 35.3 s", 1, 180.0, 98.5, 55.4],
