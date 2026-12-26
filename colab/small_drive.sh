@@ -16,8 +16,8 @@ while :; do
     name=$(py 'import subprocess; print(subprocess.run("nvidia-smi --query-gpu=name,memory.total --format=csv,noheader", shell=True, capture_output=True, text=True).stdout)')
     case "$name" in *$gpu*) say "GOT $name"; break;; esac
     say "not $gpu: $name"; colab stop -s $s >/dev/null 2>&1
-  else say "no $gpu: $(echo "$r" | tr '\n' ' ' | tail -c 200)"; fi
-  sleep 600
+  else say "no $gpu: $(echo "$r" | tr '\n' ' ' | tail -c 700)"; fi
+  sleep 300
 done
 r=$(colab exec -s $s --timeout 60 -f "$here/small_guard.py" 2>&1); case "$r" in *GUARDED*) ;; *) say "no guard: $r"; exit 1;; esac
 say uploading; t=$SECONDS
