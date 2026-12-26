@@ -5,6 +5,7 @@ A port of `target.py` and `draft.py` with the same module names, so a draft save
 """
 
 import json
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -195,8 +196,8 @@ class Decoder(nn.Module):
     def cross(self, bridged):
         return [layer.cross_attention.keys_values(bridged) for layer in self.layers]
 
-    def forward(self, ids, cross, cross_mask):
-        """Hidden states after the final norm, and every layer's self K/V."""
+    def forward(self, ids, cross, cross_mask, outputs=None):
+        """Hidden states after the final norm, and every layer's self K/V. Appends the layers' outputs to `outputs`."""
         x, pos, cache = self.embedding(ids), torch.arange(ids.shape[1], device=ids.device), []
         mask = pos[None] <= pos[:, None]
         for layer, (ck, cv) in zip(self.layers, cross):
@@ -205,6 +206,8 @@ class Decoder(nn.Module):
             x = x + layer.self_attention.attend(q, k, v, mask)
             x = x + layer.cross_attention(layer.cross_norm(x), ck, cv, cross_mask)
             x = x + layer.ffn(layer.ffn_norm(x))
+            if outputs is not None:
+                outputs.append(x)
         return self.final_norm(x), cache
 
     def step(self, ids, pos, at, cache, cross, cross_mask):
@@ -335,8 +338,12 @@ def features(waves, device=DEVICE):
     return (mel - mean) / (std + EPSILON) * m, n
 
 
-def default_config(name, target_config, target_layers, num_proposals=15, rank=128):
-    """The same `config.json` as `draft.default_config` writes."""
+OPTIONS = {"conv": False, "context_layers": None, "cross": True, "bidirectional": False}
+GROUP = 16      # channels that share a dynamic coefficient
+
+
+def default_config(name, target_config, target_layers, num_proposals=15, rank=128, **options):
+    """The same `config.json` as `draft.default_config` writes, and `ablation` if any option is set."""
     repo, revision = TARGETS[name]
     d = target_config["decoder_config"]
     return {
@@ -359,7 +366,7 @@ def default_config(name, target_config, target_layers, num_proposals=15, rank=12
         "eos_token_id": 3,
         "selector": {"top_k": 16, "rank": rank},
         "dtype": "bfloat16",
-    }
+    } | ({"ablation": OPTIONS | options} if options else {})
 
 
 class Selector(nn.Module):
@@ -368,6 +375,29 @@ class Selector(nn.Module):
         self.prev_embed = nn.Parameter(torch.randn(vocab, rank) * rank**-0.5)
         self.next_embed = nn.Parameter(torch.zeros(vocab, rank))
         self.gate_proj = nn.Linear(dims, rank, bias=False)
+
+
+class Conv(nn.Module):
+    """DFlash 2's two-tap dynamic depthwise convolution around one sublayer.
+
+    Stage 0 acts on the sublayer's normed input, stage 1 on its output before the residual. Both take their
+    coefficients from the normed input: a base weight per channel and a linear correction per 16 channels.
+    """
+
+    def __init__(self, dims):
+        super().__init__()
+        self.base_kernel = nn.Parameter(torch.stack([torch.ones(2, dims), torch.zeros(2, dims)], 1))   # [stage, tap, D]
+        self.kernel_projection = nn.Linear(dims, 4 * dims // GROUP, bias=False)
+        nn.init.zeros_(self.kernel_projection.weight)
+
+    def dynamic(self, y):
+        return self.kernel_projection(y).unflatten(-1, (2, 2, -1))
+
+    def forward(self, x, dynamic, stage):
+        """x: [..., rows, D]"""
+        before = F.pad(x[..., :-1, :], (0, 0, 1, 0))
+        k = dynamic[..., stage, :, :].repeat_interleave(GROUP, -1) + self.base_kernel[stage]
+        return x * k[..., 0, :] + before * k[..., 1, :]
 
 
 class Draft(nn.Module):
@@ -380,6 +410,32 @@ class Draft(nn.Module):
         self.layers = nn.ModuleList(DecoderLayer(config, cross_kv=False) for _ in config["target_layers"])
         self.final_norm = RMSNorm(d, config["rms_norm_eps"])
         self.selector = Selector(config["vocab_size"], d, s["rank"])
+        o = self.options = config.get("ablation", OPTIONS)
+        if not o["cross"]:
+            for layer in self.layers:
+                del layer.cross_norm, layer.cross_attention
+        if o["conv"]:
+            names = ("self", "cross", "ffn") if o["cross"] else ("self", "ffn")
+            self.convs = nn.ModuleList(nn.ModuleDict({n: Conv(d) for n in names}) for _ in self.layers)
+        if o["context_layers"]:
+            self.fc = nn.Linear(d * len(o["context_layers"]), d, bias=False)
+            self.hidden_norm = RMSNorm(d, config["rms_norm_eps"])
+
+    def context_kv(self, features):
+        """DFlash 2's context: each layer's own K/V of the fused target rows [B, P, n D]."""
+        c = self.hidden_norm(self.fc(features))
+        at = angles(torch.arange(c.shape[1], device=c.device), self.config["head_dim"])
+        return [(rope(a.k_norm(heads(a.k_proj(c), a.kv)), at), heads(a.v_proj(c), a.kv))
+                for a in (layer.self_attention for layer in self.layers)]
+
+    def around(self, j, name, y, f, block):
+        """Sublayer f of normed input y, between the two convolution stages if there are any."""
+        if not self.options["conv"]:
+            return f(y)
+        conv, shape = self.convs[j][name], y.shape
+        y = y.reshape(block)
+        k = conv.dynamic(y)
+        return conv(f(conv(y, k, 0).reshape(shape)).reshape(block), k, 1).reshape(shape)
 
     @torch.no_grad()
     def warm_start(self, decoder):
@@ -391,24 +447,45 @@ class Draft(nn.Module):
             theirs = decoder.layers[m].state_dict()
             mine.load_state_dict({k: theirs[k] for k in mine.state_dict()})
         self.final_norm.weight.copy_(decoder.final_norm.weight)
+        if self.options["context_layers"]:
+            # Target layer m reads K/V from its input, the output of layer m - 1, through its self_norm.
+            ms = self.config["target_layers"]
+            self.hidden_norm.weight.copy_(sum(decoder.layers[m].self_norm.weight.float() for m in ms) / len(ms))
+            read = [float(m + 1 in ms) for m in self.options["context_layers"]]
+            self.fc.weight.copy_(torch.cat([torch.eye(d) * x for x in read], 1))
 
     def hidden_packed(self, h, anchor_embed, positions, self_kv, cross_kv, cross_mask, slots):
-        """As `draft.Draft.hidden_packed`: N blocks of each of B clips, returns [B, N, slots, D]."""
+        """As `draft.Draft.hidden_packed`: N blocks of each of B clips, returns [B, N, slots, D].
+
+        `self_kv` is the target's cached K/V, or `features` if the draft makes its own.
+        """
+        if self.options["context_layers"]:
+            self_kv = self.context_kv(self_kv)
         b, n, d = h.shape
         x = self.context_proj(torch.cat([h, anchor_embed], -1))[:, :, None] + self.slot_embed[:slots]
         x = x.reshape(b, n * slots, d)
         p, i = self_kv[0][0].shape[2], torch.arange(n * slots, device=h.device)
         past = (torch.arange(p, device=h.device) < positions[..., None]).repeat_interleave(slots, 1)
-        own = (i[:, None] // slots == i // slots) & (i <= i[:, None])
+        own = i[:, None] // slots == i // slots
+        if not self.options["bidirectional"]:
+            own = own & (i <= i[:, None])
         mask = torch.cat([past, own.expand(b, -1, -1)], -1)[:, None]
         # RoPE counts from each block's anchor.
         at = (positions[..., None] + torch.arange(slots, device=h.device)).reshape(b, -1)
-        for layer, (pk, pv), (ck, cv) in zip(self.layers, self_kv, cross_kv):
-            q, k, v = layer.self_attention.qkv(layer.self_norm(x), at)
-            k, v = torch.cat([pk.to(k.dtype), k], 2), torch.cat([pv.to(v.dtype), v], 2)
-            x = x + layer.self_attention.attend(q, k, v, mask)
-            x = x + layer.cross_attention(layer.cross_norm(x), ck, cv, cross_mask)
-            x = x + layer.ffn(layer.ffn_norm(x))
+        block = (b, n, slots, d)
+
+        def attend(y, a, pk, pv):
+            q, k, v = a.qkv(y, at)
+            return a.attend(q, torch.cat([pk.to(k.dtype), k], 2), torch.cat([pv.to(v.dtype), v], 2), mask)
+
+        for j, layer in enumerate(self.layers):
+            x = x + self.around(j, "self", layer.self_norm(x),
+                                partial(attend, a=layer.self_attention, pk=self_kv[j][0], pv=self_kv[j][1]), block)
+            if self.options["cross"]:
+                k, v = cross_kv[j]
+                x = x + self.around(j, "cross", layer.cross_norm(x),
+                                    partial(layer.cross_attention, k=k, v=v, mask=cross_mask), block)
+            x = x + self.around(j, "ffn", layer.ffn_norm(x), layer.ffn, block)
         return self.final_norm(x).reshape(b, n, slots, d)
 
     def select(self, z, logits, anchor):
@@ -421,6 +498,12 @@ class Draft(nn.Module):
             prev = cand[:, s].gather(1, score.argmax(-1, keepdim=True))[:, 0]
             out.append(prev)
         return torch.stack(out, 1)
+
+
+def past(draft, cache, outputs):
+    """What the draft reads of the committed tokens: the target's K/V, or its layers' outputs side by side."""
+    layers = draft.options["context_layers"]
+    return torch.cat([outputs[m] for m in layers], -1) if layers else [cache[m] for m in draft.config["target_layers"]]
 
 
 def save(draft, path, dtype=torch.bfloat16):

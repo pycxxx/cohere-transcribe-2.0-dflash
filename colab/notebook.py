@@ -1,6 +1,6 @@
-"""Pack the source and a script into a Colab notebook: notebook.py {smoke,full} OUT.ipynb [PAYLOAD.tgz]
+"""Pack the source and a script into a Colab notebook: notebook.py {smoke,full,ablation} OUT.ipynb [PAYLOAD.tgz]
 
-Without PAYLOAD the notebook carries `src` only, which is what `full` needs.
+Without PAYLOAD the notebook carries `src` only, which is what `full` and `ablation` need.
 """
 import base64
 import io

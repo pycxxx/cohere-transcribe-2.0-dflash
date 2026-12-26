@@ -19,7 +19,7 @@ from safetensors.torch import load_file
 
 from ..accept import ratio, walk
 from ..dataset import MODES, Features
-from .model import Draft, Target, cross_mask, default_config, load, save
+from .model import Draft, Target, cross_mask, default_config, load, past, save
 
 
 def to_device(arrays, device, dtype):
@@ -29,12 +29,13 @@ def to_device(arrays, device, dtype):
 
 
 @torch.no_grad()
-def prepare(target, layers, loaded, rng, blocks, slots):
+def prepare(target, draft, loaded, rng, blocks, slots):
     """Run the target once over a batch and pick `blocks` anchors per clip."""
     bridged, lengths, ids, counts, plen = loaded
     dec, dev, (b, width) = target.decoder, ids.device, ids.shape
     cross, cm = dec.cross(bridged), cross_mask(lengths, bridged.shape[1])
-    hs, cache = dec(ids, cross, cm)
+    outputs = []
+    hs, cache = dec(ids, cross, cm, outputs)
     # An anchor is any generated token but EOS.
     pos = plen + np.stack([rng.integers(0, max(1, c - 1), blocks) for c in counts])
     at = pos[..., None] + 1 + np.arange(slots)
@@ -42,8 +43,9 @@ def prepare(target, layers, loaded, rng, blocks, slots):
     at, pos = torch.from_numpy(np.minimum(at, width - 1)).to(dev), torch.from_numpy(pos).to(dev)
     rows = torch.arange(b, device=dev)[:, None]
     anchors = ids[rows, pos]
-    return (hs[rows, pos - 1].float(), dec.embedding(anchors).float(), pos, [cache[m] for m in layers],
-            [cross[m] for m in layers], cm, anchors, ids[rows[..., None], at], valid, dec.embedding.weight)
+    return (hs[rows, pos - 1].float(), dec.embedding(anchors).float(), pos, past(draft, cache, outputs),
+            [cross[m] for m in draft.config["target_layers"]], cm, anchors, ids[rows[..., None], at], valid,
+            dec.embedding.weight)
 
 
 def loss_fn(draft, ctx, decay):
@@ -74,13 +76,17 @@ def evaluate(target, draft, data, blocks=48):
             batch = [(i, mode) for i in order[s : s + 24]]
             bridged, lengths, ids, counts, plen = to_device(data.arrays(batch), target.device, target.dtype)
             cross, cm = dec.cross(bridged), cross_mask(lengths, bridged.shape[1])
-            hs, cache = dec(ids, cross, cm)
+            outputs = []
+            hs, cache = dec(ids, cross, cm, outputs)
+            seen = past(draft, cache, outputs)
+            if draft.options["context_layers"]:
+                seen = seen.float()
             parts, longest = [], int(counts.max())
             for a in range(0, longest, blocks):
                 pos = plen + torch.arange(a, min(a + blocks, longest), device=ids.device)
                 anchors = ids[:, pos]
                 z = draft.hidden_packed(hs[:, pos - 1].float(), dec.embedding(anchors).float(),
-                                        pos.expand(len(batch), -1), [cache[m] for m in layers],
+                                        pos.expand(len(batch), -1), seen,
                                         [cross[m] for m in layers], cm, slots).flatten(0, 1)
                 parts.append(draft.select(z, dec.logits(z), anchors.flatten()).reshape(len(batch), -1, slots))
             for (i, _), p in zip(batch, torch.cat(parts, 1).cpu().numpy()):
@@ -107,17 +113,22 @@ def main():
     a.add_argument("--wd", type=float, default=0.01)
     a.add_argument("--eval-every", type=int, default=1000)
     a.add_argument("--log-every", type=int, default=100)
+    a.add_argument("--seed", type=int, default=0)
+    a.add_argument("--conv", action="store_true")
+    a.add_argument("--context", help="target layers whose outputs are fused, instead of their K/V")
     a.add_argument("--init", type=Path, help="start from this draft instead of the target's layers")
     a = a.parse_args()
 
-    torch.manual_seed(0)
+    torch.manual_seed(a.seed)
     target = Target(a.target, encoder=False)
     layers = [int(x) for x in a.layers.split(",")]
     if a.init:
         draft = load(a.init)
         assert draft.config["target_layers"] == layers
     else:
-        draft = Draft(default_config(a.target, target.config, layers, a.slots, a.rank))
+        draft = Draft(default_config(a.target, target.config, layers, a.slots, a.rank, **(
+            {"conv": a.conv, "context_layers": a.context and [int(x) for x in a.context.split(",")]}
+            if a.conv or a.context else {})))
         draft.warm_start(target.decoder)
     draft.to(target.device)
     data, dev = Features(a.target, "train"), Features(a.target, "dev")
@@ -156,7 +167,7 @@ def main():
         """(batch number, arrays), skipping what a resumed run has seen."""
         n, epoch = 0, 0
         while True:
-            for batch in data.batches(epoch, a.frames):
+            for batch in data.batches(epoch + 1000 * a.seed, a.frames):
                 n += 1
                 if n > step:
                     yield n, epoch, batch
@@ -175,8 +186,8 @@ def main():
             n, epoch, size, job = queue.pop(0)
             if first + 8 < a.steps and n + 8 <= a.steps:
                 queue.append(submit())
-            ctx = prepare(target, layers, to_device(job.result(), target.device, target.dtype),
-                          np.random.default_rng(n), a.blocks, a.slots)
+            ctx = prepare(target, draft, to_device(job.result(), target.device, target.dtype),
+                          np.random.default_rng((a.seed, n) if a.seed else n), a.blocks, a.slots)
             for g in opt.param_groups:
                 g["lr"] = lr(step)
             with torch.autocast(target.device, torch.bfloat16):
