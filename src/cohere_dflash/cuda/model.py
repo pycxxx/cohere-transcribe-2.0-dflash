@@ -31,19 +31,21 @@ class RMSNorm(nn.Module):
         self.eps = eps
 
     def forward(self, x):
-        y = x.float()
-        y = y * torch.rsqrt(y.pow(2).mean(-1, keepdim=True) + self.eps)
-        return (y * self.weight.float()).to(x.dtype)
+        return F.rms_norm(x.float(), self.weight.shape, self.weight.float(), self.eps).to(x.dtype)
 
 
-def rope(x, positions, theta=10000.0):
-    """x [B, H, T, d]; positions [T] or [B, T]."""
-    d = x.shape[-1]
-    freq = theta ** (-torch.arange(0, d, 2, device=x.device, dtype=torch.float32) / d)
+def angles(positions, d, theta=10000.0):
+    """cos and sin for `rope`, to share between layers."""
+    freq = theta ** (-torch.arange(0, d, 2, device=positions.device, dtype=torch.float32) / d)
     a = positions.float()[..., None] * freq
     if a.ndim == 3:
         a = a[:, None]
-    c, s = a.cos(), a.sin()
+    return a.cos(), a.sin()
+
+
+def rope(x, positions):
+    """x [B, H, T, d]; positions [T] or [B, T], or their `angles`."""
+    c, s = positions if isinstance(positions, tuple) else angles(positions, x.shape[-1])
     x1, x2 = x.float().chunk(2, -1)
     return torch.cat([x1 * c - x2 * s, x1 * s + x2 * c], -1).to(x.dtype)
 
@@ -205,9 +207,9 @@ class Decoder(nn.Module):
             x = x + layer.ffn(layer.ffn_norm(x))
         return self.final_norm(x), cache
 
-    def step(self, ids, pos, cache, cross, cross_mask):
-        """One token a row at position `pos`, written into the fixed-size `cache`."""
-        x, at = self.embedding(ids[:, None]), torch.tensor([pos], device=ids.device)
+    def step(self, ids, pos, at, cache, cross, cross_mask):
+        """One token a row at position `pos`, with its `angles`, written into the fixed-size `cache`."""
+        x = self.embedding(ids[:, None])
         for layer, (k, v), (ck, cv) in zip(self.layers, cache, cross):
             q, k[:, :, pos : pos + 1], v[:, :, pos : pos + 1] = layer.self_attention.qkv(layer.self_norm(x), at)
             x = x + layer.self_attention.attend(q, k[:, :, : pos + 1], v[:, :, : pos + 1], None)
@@ -276,23 +278,39 @@ def cross_mask(lengths, frames):
     return (torch.arange(frames, device=lengths.device) < lengths[:, None])[:, None, None]
 
 
+LOOP = 64
+
+
+def looping(tail):
+    """Rows whose last LOOP tokens repeat with a period of at most 16."""
+    return torch.stack([(tail[:, n:] == tail[:, :-n]).all(1) for n in range(1, 17)]).any(0)
+
+
 @torch.inference_mode()
 def greedy(target, bridged, lengths, prompts, max_new=448):
-    """Batched greedy decoding; returns token lists that end with EOS unless cut."""
+    """Batched greedy decoding; returns token lists that end with EOS unless cut or stuck in a loop."""
     dec, p = target.decoder, prompts.shape[1]
     cross, cm = dec.cross(bridged), cross_mask(lengths, bridged.shape[1])
     h, first = dec(prompts, cross, cm)
     cache = [tuple(torch.cat([x, x.new_zeros(*x.shape[:2], max_new, x.shape[3])], 2) for x in kv) for kv in first]
     nxt = dec.logits(h[:, -1]).argmax(-1)
-    out, done = [nxt], nxt == EOS
+    out, done, stuck = [nxt], nxt == EOS, torch.zeros_like(nxt, dtype=torch.bool)
+    cos, sin = angles(torch.arange(p + max_new, device=nxt.device), cache[0][0].shape[-1])
     for i in range(1, max_new):
-        nxt = dec.logits(dec.step(nxt, p + i - 1, cache, cross, cm)).argmax(-1).masked_fill(done, EOS)
+        j = p + i - 1
+        nxt = dec.logits(dec.step(nxt, j, (cos[j : j + 1], sin[j : j + 1]), cache, cross, cm)).argmax(-1)
+        nxt = nxt.masked_fill(done, EOS)
         done = done | (nxt == EOS)
         out.append(nxt)
-        if i % 8 == 0 and done.all():
-            break
+        if i % 16 == 0:
+            if len(out) >= LOOP:
+                stuck |= looping(torch.stack(out[-LOOP:], 1)) & ~done
+                done = done | stuck
+            if done.all():
+                break
     seqs = torch.stack(out, 1).tolist()
-    return [s[: s.index(EOS) + 1] if EOS in s else s for s in seqs]
+    seqs = [s[: s.index(EOS) + 1] if EOS in s else s for s in seqs]
+    return [s[:-1] if bad and s[-1] == EOS else s for s, bad in zip(seqs, stuck.tolist())]
 
 
 def features(waves, device=DEVICE):

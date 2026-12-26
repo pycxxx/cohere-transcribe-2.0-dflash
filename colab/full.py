@@ -204,6 +204,7 @@ def main():
         raise RuntimeError("Google Drive needs 90 GB free")
     threading.Thread(target=watchdog, daemon=True).start()
     restore()
+    shutil.rmtree(WORK / "data/claims", ignore_errors=True)      # of a run that was stopped on this VM
     collect_and_label()
     h = hours()
     say(f"training on {sum(h.values()):.0f} h:", {k: round(v) for k, v in sorted(h.items())})

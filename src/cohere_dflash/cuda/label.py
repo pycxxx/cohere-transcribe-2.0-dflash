@@ -53,12 +53,16 @@ def label(target, split, pack, pool, root=Path("data"), frames=14000, most=256):
             s = (enc.abs().amax(-1, keepdim=True) / 127).clamp_min(1e-9)
             q = (enc / s).round().to(torch.int8)
             seen = (q.float() * s).to(target.dtype)      # label with what training will read
-            tokens, prompts = {}, {}
+            prompts = {}
             for mode in MODES:
                 langs = [None if rng.random() < 0.25 else rows[i]["lang"] for i in group]
                 prompts[mode] = [target.prompt(x, mode) for x in langs]
-                limit = int(max(rows[i]["seconds"] for i in group) * 12) + 24
-                tokens[mode] = greedy(target, seen, lengths, torch.tensor(prompts[mode], device=dev), min(limit, 448))
+            limit = min(int(max(rows[i]["seconds"] for i in group) * 12) + 24, 448)
+            # Every mode in one batch: the time goes by the number of steps.
+            k = len(MODES)
+            both = greedy(target, seen.repeat(k, 1, 1), lengths.repeat(k),
+                          torch.tensor([p for m in MODES for p in prompts[m]], device=dev), limit)
+            tokens = {m: both[j * len(group) : (j + 1) * len(group)] for j, m in enumerate(MODES)}
             q, s, lengths = q.cpu().numpy(), s[..., 0].cpu().numpy(), lengths.tolist()
             for b, i in enumerate(group):
                 if any(t[b][-1] != EOS or len(t[b]) < 3 for t in tokens.values()):
