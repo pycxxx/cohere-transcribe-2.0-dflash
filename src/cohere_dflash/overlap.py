@@ -8,15 +8,17 @@ import json
 import sys
 from collections import defaultdict
 
+from huggingface_hub import hf_hub_download
 from tokenizers import Tokenizer
 
+from .cuda.model import TARGETS
 from .dataset import OVERLAP, Features
-from .target import target_dir
 
 
 def main():
     name = sys.argv[1]
-    tok = Tokenizer.from_file(str(target_dir(name) / "tokenizer.json"))
+    repo, revision = TARGETS[name]
+    tok = Tokenizer.from_file(hf_hub_download(repo, "tokenizer.json", revision=revision))
 
     def text(r):
         return "".join(c for c in tok.decode(r["tokens"]["verbatim"]).casefold() if c.isalnum())

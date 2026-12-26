@@ -3,17 +3,19 @@
 Writes the same files, without the CTC paths that only the baseline needs. Finished packs are skipped.
 """
 
+import argparse
 import io
 import json
 import random
-import sys
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import soundfile as sf
 import torch
 
+from ..clean import problem
 from ..dataset import MODES
 from .model import EOS, Target, features, greedy
 
@@ -29,8 +31,7 @@ def batches(rows, frames, most):
 
 
 @torch.inference_mode()
-def label(target, split, pack, pool, root=Path("data"), most=256):
-    frames = int(torch.cuda.get_device_properties(target.device).total_memory / 1e9 * 600)     # padded encoder input
+def label(target, split, pack, pool, root=Path("data"), frames=14000, most=256):
     src, dst = root / "audio" / split / pack, root / "features" / target.name / split / pack
     if dst.with_suffix(".jsonl").exists():
         return
@@ -38,6 +39,7 @@ def label(target, split, pack, pool, root=Path("data"), most=256):
     rows = [json.loads(x) for x in open(src.with_suffix(".jsonl"))]
     audio = src.with_suffix(".bin").read_bytes()
     out, pos, start, rng, dev = [], 0, time.time(), random.Random(pack), target.device
+    dropped = Counter()
 
     def decode(i):
         r = rows[i]
@@ -60,7 +62,13 @@ def label(target, split, pack, pool, root=Path("data"), most=256):
             q, s, lengths = q.cpu().numpy(), s[..., 0].cpu().numpy(), lengths.tolist()
             for b, i in enumerate(group):
                 if any(t[b][-1] != EOS or len(t[b]) < 3 for t in tokens.values()):
-                    continue        # cut off (a loop) or empty
+                    dropped["cut off or empty"] += 1
+                    continue
+                if rows[i]["source"] == "yodas":
+                    why = problem(target.tokenizer.decode(tokens["verbatim"][b]), rows[i]["lang"], rows[i]["seconds"])
+                    if why:
+                        dropped[why] += 1
+                        continue
                 t = lengths[b]
                 feat.write(q[b, :t].tobytes())
                 scale.write(s[b, :t].tobytes())
@@ -72,18 +80,68 @@ def label(target, split, pack, pool, root=Path("data"), most=256):
     part.write_text("".join(json.dumps(r) + "\n" for r in out))
     part.rename(dst.with_suffix(".jsonl"))
     seconds, took = sum(r["seconds"] for r in rows), time.time() - start
-    print(f"{target.name} {split}/{pack}: kept {len(out)}/{len(rows)} clips, {seconds / 3600:.2f} h, "
-          f"{seconds / took:.0f}x real time", flush=True)
+    kept = sum(r["seconds"] for r in out)
+    print(f"{target.name} {split}/{pack}: kept {len(out)}/{len(rows)} clips, {kept / 3600:.2f}/{seconds / 3600:.2f} h, "
+          f"{seconds / took:.0f}x real time, dropped {dict(dropped)}", flush=True)
+
+
+def memory():
+    return torch.cuda.get_device_properties(0).total_memory / 1e9 if torch.cuda.is_available() else 16.0
+
+
+def claim(target, split, pack):
+    """Whether this process may label the pack; others skip it from now on."""
+    p = Path("data/claims", target, f"{split}-{pack}")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        p.touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
+def watch(target, pool, frames):
+    """Label packs as they arrive and delete their audio, until data/collected exists and none is left."""
+    while True:
+        last, idle = Path("data/collected").exists(), True
+        ready = Path("data/audio").glob("*/*.jsonl")
+        for f in sorted(ready, key=lambda f: (f.parent.name == "train", f.stat().st_mtime)):
+            split, pack = f.parent.name, f.stem
+            if f.with_suffix(".bin").exists() and claim(target.name, split, pack):
+                while True:
+                    try:
+                        label(target, split, pack, pool, frames=frames)
+                        break
+                    except torch.OutOfMemoryError:
+                        frames = frames * 2 // 3
+                        torch.cuda.empty_cache()
+                        print(f"out of GPU memory: now {frames} frames a batch", flush=True)
+                f.with_suffix(".bin").unlink()
+                idle = False
+        if idle and last:
+            return
+        if idle:
+            time.sleep(3)
 
 
 def main():
-    name, split, only = sys.argv[1], sys.argv[2], sys.argv[3:]
-    target = Target(name)
-    with ThreadPoolExecutor() as pool:
-        for f in sorted(Path("data/audio", split).glob("*.jsonl")):
-            if not only or f.stem in only:
-                label(target, split, f.stem, pool)
-    print(f"peak GPU memory {torch.cuda.max_memory_allocated() / 1e9:.1f} GB", flush=True)
+    a = argparse.ArgumentParser()
+    a.add_argument("target")
+    a.add_argument("split", nargs="?")
+    a.add_argument("packs", nargs="*")
+    a.add_argument("--watch", action="store_true", help="label every split as it arrives, then delete the audio")
+    a.add_argument("--share", type=float, default=1.0, help="part of the GPU's memory to use")
+    a = a.parse_args()
+    target, frames = Target(a.target), int(memory() * a.share * 2100)
+    with ThreadPoolExecutor(6) as pool:
+        if a.watch:
+            watch(target, pool, frames)
+        else:
+            for f in sorted(Path("data/audio", a.split).glob("*.jsonl")):
+                if not a.packs or f.stem in a.packs:
+                    label(target, a.split, f.stem, pool, frames=frames)
+    if torch.cuda.is_available():
+        print(f"peak GPU memory {torch.cuda.max_memory_allocated() / 1e9:.1f} GB", flush=True)
 
 
 if __name__ == "__main__":

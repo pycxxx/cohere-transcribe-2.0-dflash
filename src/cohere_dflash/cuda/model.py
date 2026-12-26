@@ -20,6 +20,7 @@ TARGETS = {
     "nano": ("CohereLabs/cohere-transcribe-2.0-nano", "d99838e261282b5198596c33d7a106ca66230ff0"),
 }
 EOS = 3
+DEVICE = "cuda" if torch.cuda.is_available() else "mps"      # MPS only to try the pipeline out
 FORMAT_VERSION = 1
 
 
@@ -219,7 +220,7 @@ class Decoder(nn.Module):
 
 
 class Target:
-    def __init__(self, name, device="cuda", dtype=torch.bfloat16, encoder=True):
+    def __init__(self, name, device=DEVICE, dtype=torch.bfloat16, encoder=True):
         self.name, self.device, self.dtype = name, device, dtype
         repo, revision = TARGETS[name]
         self.dir = Path(snapshot_download(repo, revision=revision, allow_patterns=[
@@ -294,7 +295,7 @@ def greedy(target, bridged, lengths, prompts, max_new=448):
     return [s[: s.index(EOS) + 1] if EOS in s else s for s in seqs]
 
 
-def features(waves, device="cuda"):
+def features(waves, device=DEVICE):
     """Log-mel features of 16 kHz mono clips of at most 35 s, computed on `device`."""
     from transformers.models.cohere_asr.feature_extraction_cohere_asr import EPSILON, CohereAsrFeatureExtractor
 

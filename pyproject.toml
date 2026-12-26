@@ -14,6 +14,7 @@ dependencies = [
     "soundfile",
     "pyarrow",
     "huggingface_hub",
+    "py3langid",
 ]
 
 [dependency-groups]

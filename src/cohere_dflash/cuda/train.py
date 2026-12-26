@@ -179,7 +179,7 @@ def main():
                           np.random.default_rng(n), a.blocks, a.slots)
             for g in opt.param_groups:
                 g["lr"] = lr(step)
-            with torch.autocast("cuda", torch.bfloat16):
+            with torch.autocast(target.device, torch.bfloat16):
                 loss, hit = loss_fn(draft, ctx, a.decay)
             opt.zero_grad(set_to_none=True)
             loss.backward()

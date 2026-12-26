@@ -9,6 +9,7 @@ import csv
 import http.client
 import io
 import json
+import os
 import random
 import sys
 import tarfile
@@ -35,6 +36,7 @@ MLS_LANG = {"de": "german", "nl": "dutch", "fr": "french", "es": "spanish", "it"
             "pt": "portuguese", "pl": "polish"}
 CV_LANG = {"en": "en", "ar": "ar", "el": "el", "ja": "ja", "vi": "vi", "zh": "zh-CN", "ko": "ko"}
 MAX_S = 29.5
+CODEC = os.environ.get("DFLASH_CODEC", "OPUS")      # FLAC encodes many times faster, for audio soon deleted
 
 
 def url(source, path):
@@ -75,6 +77,11 @@ def open_url(u):
     return io.BufferedReader(Remote(u), 1 << 20)
 
 
+def done(name):
+    """Whether pack `<split>/<name>` is here, as audio or already labelled."""
+    return (ROOT / name).with_suffix(".jsonl").exists() or any(Path("data/features").glob(f"*/{name}.jsonl"))
+
+
 class Pack:
     def __init__(self, split, name, lang, hours):
         self.base = ROOT / split / name
@@ -88,7 +95,10 @@ class Pack:
 
     def add(self, wave, **meta):
         buf = io.BytesIO()
-        sf.write(buf, wave, 16000, format="OGG", subtype="OPUS")
+        if CODEC == "FLAC":
+            sf.write(buf, wave, 16000, format="FLAC", subtype="PCM_16")
+        else:
+            sf.write(buf, wave, 16000, format="OGG", subtype="OPUS")
         b = buf.getvalue()
         self.bin.write(b)
         self.rows.append({"lang": self.lang, "seconds": round(len(wave) / 16000, 3), "offset": self.pos,
@@ -99,9 +109,9 @@ class Pack:
     def close(self):
         self.bin.close()
         self.base.with_suffix(".bin.part").rename(self.base.with_suffix(".bin"))
-        with open(self.base.with_suffix(".jsonl"), "w") as f:
-            for r in self.rows:
-                f.write(json.dumps(r) + "\n")
+        part = self.base.with_suffix(".jsonl.part")
+        part.write_text("".join(json.dumps(r) + "\n" for r in self.rows))
+        part.rename(self.base.with_suffix(".jsonl"))
         print(f"{self.base}: {len(self.rows)} clips, {self.total / 3600:.2f} h, {self.pos / 1e6:.0f} MB", flush=True)
 
 
@@ -236,7 +246,7 @@ def jobs():
 
 
 def run(name, job):
-    if (ROOT / name).with_suffix(".jsonl").exists():
+    if done(name):
         return
     for attempt in range(4):
         try:

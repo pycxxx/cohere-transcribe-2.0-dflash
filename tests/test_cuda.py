@@ -11,8 +11,9 @@ from huggingface_hub import snapshot_download
 
 from cohere_dflash import draft as D
 from cohere_dflash import target as T
+from cohere_dflash.clean import problem
 from cohere_dflash.cuda import model as C
-from cohere_dflash.spoken import joined, split_of, yodas_name
+from cohere_dflash.spoken import jobs, joined, split_of, yodas_name
 
 
 @pytest.fixture(scope="module")
@@ -114,3 +115,14 @@ def test_joining():
     assert sum(len(w) >= 20 * 16000 for *_, w in out) >= len(out) - 2
     assert yodas_name("./00000000/Ya-b_c-00003-00000386-00000526.wav") == ("Ya-b_c", 3.86, 5.26)
     assert {split_of(str(i)) for i in range(200)} == {"train", "dev", "test"}
+    assert split_of("train-only-7") == "train"
+    assert len({k.rsplit("_", 1)[1] for k in jobs()}) == 14
+
+
+def test_unfit_clips():
+    good = "And the thing is, we never really asked ourselves why it was built that way in the first place."
+    assert problem(good, "en", 6) is None
+    assert problem(good, "de", 6) == "language"
+    assert problem(good, "en", 34) == "sparse"
+    assert problem("I'm going to make a harder move. " * 12, "en", 30) == "repeats"
+    assert problem("有情怀,有心胸,他还是以前的那个李健。大家好,欢迎来到我的频道。", "zh", 8) is None
