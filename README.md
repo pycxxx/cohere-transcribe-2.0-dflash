@@ -1,6 +1,13 @@
 # cohere-transcribe-2.0-dflash
 
-Trains DFlash-style speculative decoding drafts for Cohere Transcribe 2.
+> [!WARNING]
+> **Experimental, still in development and testing.** The design, the weights and the draft format may change without
+> notice.
+>
+> **These are not standard DFlash or DFlash 2 drafts.** They borrow from both but change the architecture, and those
+> changes have not yet been compared with the original. See [Differences from DFlash](#differences-from-dflash).
+
+Trains speculative decoding drafts for Cohere Transcribe 2, derived from DFlash and DFlash 2.
 
 The trained drafts are on Hugging Face:
 
@@ -32,6 +39,25 @@ cross-attention K/V the target has already cached, so the draft has no context p
 selector then keeps neighbouring tokens consistent.
 
 [docs/draft-format.md](docs/draft-format.md) defines the file format and the decoding loop.
+
+### Differences from DFlash
+
+[DFlash](https://arxiv.org/abs/2602.06036) drafts a whole block of tokens in one pass, and
+[DFlash 2](https://inco.ai/blog/dflash2/), which [splash](https://github.com/incoai/splash) uses, adds a selector that
+picks a coherent path through each position's candidates, and small convolutions. These drafts keep the one-pass block
+and a selector like DFlash 2's. The rest differs:
+
+| | DFlash / DFlash 2 | These drafts |
+| --- | --- | --- |
+| Context | The draft's own K/V, from several target layers' hidden states | The target decoder's cached K/V, as is |
+| Audio | None; made for language models | Cross-attention to the target's encoder output |
+| Attention between proposed tokens | Both directions, in the DFlash paper | Each position sees only earlier ones |
+| Selector rank | 256 | 128 |
+| Convolutions (DFlash 2) | Yes | No |
+| Draft layers | 5 in most of the paper's drafts | 2 |
+
+Whether these changes help or cost speed against a faithful DFlash 2 draft is not known yet; a comparison is in
+progress. They do not affect the transcript, since the target checks every token.
 
 ## Results
 

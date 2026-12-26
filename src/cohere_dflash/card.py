@@ -169,6 +169,13 @@ the fastest in every row."""
     return f"""{front}
 # {out.name}
 
+> [!WARNING]
+> **Experimental, still in development and testing.** The design, the weights and the draft format may change without
+> notice. Pin a revision if you depend on this one.
+>
+> **This is not a standard DFlash or DFlash 2 draft.** It borrows from both but changes the architecture, and those
+> changes have not yet been compared with the original. See [Differences from DFlash](#differences-from-dflash).
+
 A speculative decoding draft for [{NAMES[name]}](https://huggingface.co/{repo}).
 It proposes up to {config['num_proposals']} tokens in one pass; the target checks them in one pass. The transcript stays
 the target's own greedy transcript, up to rounding differences between wide and one-token passes.
@@ -190,6 +197,25 @@ build/tsplash --model target --draft draft recording.wav
 | Draft layers | {config['num_hidden_layers']}, reading the K/V of target layers {config['target_layers']} (0-based) |
 | Parameters | {size / 2e6:.1f} M ({size / 1e6:.0f} MB, BF16) |
 | Weights start from | The target's decoder layers |
+
+## Differences from DFlash
+
+[DFlash](https://arxiv.org/abs/2602.06036) drafts a whole block of tokens in one pass, and
+[DFlash 2](https://inco.ai/blog/dflash2/) adds a selector that picks a coherent path through each position's candidates,
+and small convolutions. This draft keeps the one-pass block and a selector like DFlash 2's. The rest differs:
+
+| | DFlash / DFlash 2 | This draft |
+| --- | --- | --- |
+| Context | The draft's own K/V, from several target layers' hidden states | The target decoder's cached K/V, as is |
+| Audio | None; made for language models | Cross-attention to the target's encoder output |
+| Attention between proposed tokens | Both directions, in the DFlash paper | Each position sees only earlier ones |
+| Selector rank | 256 | {config['selector']['rank']} |
+| Convolutions (DFlash 2) | Yes | No |
+| Draft layers | 5 in most of the paper's drafts | {config['num_hidden_layers']} |
+
+Whether these changes help or cost speed against a faithful DFlash 2 draft is not known yet; a comparison is in
+progress. They do not affect the transcript, since the target checks every token. Engines and tools that expect a
+DFlash or DFlash 2 checkpoint cannot load this one.
 
 ## Faster than transcribe.cpp by
 
