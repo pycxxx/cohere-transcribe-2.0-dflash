@@ -40,7 +40,8 @@ from google.colab import drive, runtime
 late = threading.Timer(900, runtime.unassign)
 late.start()
 subprocess.run("mkdir -p /content/work && tar xzf /content/smoke.tgz -C /content/work && pip install -q "
-               "'transformers[audio]==5.27.1' soxr soundfile safetensors tokenizers pyarrow py3langid", shell=True, check=True)
+               "'transformers[audio]==5.27.1' soxr soundfile safetensors tokenizers pyarrow py3langid",
+               shell=True, check=True)
 drive.mount("/content/drive")
 late.cancel()
 print(subprocess.run("nvidia-smi --query-gpu=name,memory.total --format=csv,noheader; nproc; df -h /content | tail -1",
