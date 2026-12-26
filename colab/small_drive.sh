@@ -1,5 +1,6 @@
 #!/bin/bash
 # On the Mac: wait for GPU ($1, or cpu), upload the small sample, run it, fetch the results, release the VM.
+# With ADOPT=SECONDS it looks that often for a runtime opened in the browser instead of asking for one.
 # usage: small_drive.sh A100|cpu OUT_DIR [ENV=... ...]
 set -u
 gpu=$1 out=$2 s=dflash-small-$1; shift 2
@@ -9,15 +10,18 @@ py() { colab exec -s $s --timeout "${2:-120}" <<<"$1" 2>&1; }
 release() { colab stop -s $s 2>&1 | tail -1; colab sessions 2>&1 | tail -3; }
 trap release EXIT; trap 'exit 1' INT TERM
 tar czf "$out/code.tgz" -C "$here/.." src -C "$here" small.py
+mem=--high-mem        # the two machine shapes in turn: either may be free
 while :; do
-  if [ $gpu = cpu ]; then r=$(colab new -s $s 2>&1); else r=$(colab new -s $s --gpu $gpu 2>&1); fi
+  [ "$mem" ] && mem= || mem=--high-mem
+  if [ "${ADOPT:-}" ]; then r=$(~/.local/share/uv/tools/google-colab-cli/bin/python "$here/adopt.py" $s $gpu 2>&1)
+  elif [ $gpu = cpu ]; then r=$(colab new -s $s 2>&1); else r=$(colab new -s $s --gpu $gpu $mem 2>&1); fi
   if [ $? = 0 ]; then
     [ $gpu = cpu ] && break
     name=$(py 'import subprocess; print(subprocess.run("nvidia-smi --query-gpu=name,memory.total --format=csv,noheader", shell=True, capture_output=True, text=True).stdout)')
     case "$name" in *$gpu*) say "GOT $name"; break;; esac
     say "not $gpu: $name"; colab stop -s $s >/dev/null 2>&1
-  else say "no $gpu: $(echo "$r" | tr '\n' ' ' | tail -c 700)"; fi
-  sleep 300
+  else say "no $gpu $mem: $(echo "$r" | tr '\n' ' ' | tail -c 700)"; fi
+  { [ "$mem" ] || [ "${ADOPT:-}" ]; } && sleep ${ADOPT:-300}
 done
 r=$(colab exec -s $s --timeout 60 -f "$here/small_guard.py" 2>&1); case "$r" in *GUARDED*) ;; *) say "no guard: $r"; exit 1;; esac
 say uploading; t=$SECONDS
