@@ -10,7 +10,7 @@ import pytest
 from cohere_dflash.data import MAX_S, usable
 from cohere_dflash.dataset import OVERLAP, Features
 from cohere_dflash.decode import speculate
-from cohere_dflash.draft import Draft, default_config, load, save
+from cohere_dflash.draft import FORMAT_VERSION, Draft, default_config, load, save
 from cohere_dflash.evaluate import walk
 from cohere_dflash.target import EOS, Target, cross_mask, greedy
 
@@ -134,6 +134,8 @@ def test_usable():
 @pytest.mark.parametrize("path", sorted(Path("outputs").glob("*/parity.safetensors"))
                          + sorted(Path("outputs/fixtures").glob("*/parity.safetensors")), ids=str)
 def test_parity_file(path):
+    if json.loads((path.parent / "config.json").read_text())["format_version"] != FORMAT_VERSION:
+        pytest.skip("an older format")
     d, t = load(path.parent, FP32), mx.load(str(path))
     name = "nano" if d.config["target"]["repo"].endswith("nano") else "2b"
     dec, n = Target(name, FP32, encoder=False).decoder, d.config["num_hidden_layers"]

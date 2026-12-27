@@ -248,7 +248,8 @@ checkpoint on a new VM, and release the VM at the end, on an error or when it st
 
 ```sh
 python3 colab/notebook.py full dflash-full.ipynb        # upload to Colab, choose a GPU, run all, allow Drive
-bash colab/full_drive.sh                                # from the Mac, with the colab CLI
+# from the Mac, with the colab CLI:
+bash colab/full_drive.sh run 'RUN_STEPS=100000|RUN_VARIANTS=F-0|RUN_OUT=dflash2-enc|RUN_SHARE=1|RUN_FROM_DISK=1'
 uv run python -m cohere_dflash.export checkpoint 2b run/best outputs/cohere-transcribe-2.0-dflash       # on the Mac
 uv run python -m cohere_dflash.evaluate 2b test run/best --json outputs/eval/2b-dflash-test.json
 uv run python -m cohere_dflash.evaluate 2b test run/best --slots 7 --json outputs/eval/2b-dflash-test-7.json
