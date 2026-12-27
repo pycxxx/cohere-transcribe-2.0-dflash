@@ -25,9 +25,13 @@ def target():
 @pytest.fixture(scope="module")
 def draft(target):
     mx.random.seed(1)
-    d = Draft(default_config("nano", target.config, [1, 3]))
+    d = Draft(default_config("nano", target.config, [1, 3], [0, 1, 2]))
     d.warm_start(target.decoder)
     d.selector.next_embed = mx.random.normal(d.selector.next_embed.shape)
+    for layer in d.convs:
+        for conv in layer.values():
+            conv.base_kernel = conv.base_kernel + 0.1 * mx.random.normal(conv.base_kernel.shape)
+            conv.kernel_projection.weight = 0.01 * mx.random.normal(conv.kernel_projection.weight.shape)
     return d
 
 
@@ -42,30 +46,29 @@ def test_packed_pass_is_the_reference_pass(target, draft):
     lengths = mx.array([40, 25])
     ids = mx.random.randint(300, 16000, (2, 30))
     cross, cm = dec.cross(bridged), cross_mask(lengths, 40)
-    hs, cache = dec(ids, cross, cm)
+    outputs = []
+    dec(ids, cross, cm, outputs=outputs)
+    context = draft.context_kv(draft.features(outputs))
     pos = mx.array([[6, 9, 20], [12, 7, 29]])
     rows = mx.arange(2)[:, None]
     emb = dec.embedding(ids[rows, pos])
-    packed = draft.hidden_packed(hs[rows, pos - 1], emb, pos, [cache[m] for m in layers],
-                                 [cross[m] for m in layers], cm, 15)
+    packed = draft.hidden_packed(emb, pos, context, [cross[m] for m in layers], cm, 15)
     for b in range(2):
         for n in range(3):
             p = pos[b, n].item()
-            one = draft.hidden(
-                hs[b : b + 1, p - 1], emb[b, n : n + 1], mx.array([p]),
-                [tuple(x[b : b + 1, :, :p] for x in cache[m]) for m in layers],
-                [tuple(x[b : b + 1] for x in cross[m]) for m in layers],
-                mx.ones((1, 1, 1, p), mx.bool_), cm[b : b + 1], 15)
+            one = draft.hidden(emb[b, n : n + 1], p, [tuple(x[b : b + 1, :, :p] for x in kv) for kv in context],
+                               [tuple(x[b : b + 1, :, : lengths[b].item()] for x in cross[m]) for m in layers], 15)
             assert close(packed[b, n], one[0])
 
 
-def test_fewer_slots_are_a_prefix(target, draft):
-    dec, layers = target.decoder, draft.config["target_layers"]
-    cross = dec.cross(mx.random.normal((1, 20, 1024)))
-    hs, cache = dec(mx.array([[13764, 7, 4, 5, 221, 62]]), cross, None)
-    args = (hs[:, -1], dec.embedding(mx.array([500])), mx.array([6]), [cache[m] for m in layers],
-            [cross[m] for m in layers], mx.ones((1, 1, 1, 6), mx.bool_), None)
-    assert close(draft.hidden(*args, 5), draft.hidden(*args, 15)[:, :5])
+def test_context_grows_by_the_verified_rows(target, draft):
+    outputs = []
+    target.decoder(mx.random.randint(300, 16000, (1, 9)), target.decoder.cross(mx.random.normal((1, 20, 1024))), None,
+                   outputs=outputs)
+    rows = draft.features(outputs)
+    parts = draft.context_kv(rows[:, :6]), draft.context_kv(rows[:, 6:], 6)
+    for whole, first, rest in zip(draft.context_kv(rows), *parts):
+        assert all(close(mx.concatenate(x, axis=2), w) for w, x in zip(whole, zip(first, rest)))
 
 
 def test_output_is_greedy_whatever_is_proposed(target, draft):
@@ -136,9 +139,11 @@ def test_parity_file(path):
     dec, n = Target(name, FP32, encoder=False).decoder, d.config["num_hidden_layers"]
     for case in ("first", "middle"):
         g = {k[len(case) + 1 :]: v for k, v in t.items() if k.startswith(case)}
-        z = d.hidden(g["target_hidden"][None], g["anchor_embed"][None], g["anchor_position"],
-                     [(g[f"self_k.{j}"][None], g[f"self_v.{j}"][None]) for j in range(n)],
-                     [(g[f"cross_k.{j}"][None], g[f"cross_v.{j}"][None]) for j in range(n)],
-                     mx.ones((1, 1, 1, g["anchor_position"].item()), mx.bool_), None, d.config["num_proposals"])
+        rows = mx.concatenate([g[f"target_output.{i}"] for i in range(len(d.config["context_layers"]))], axis=-1)
+        context = d.context_kv(rows[None])
+        for j, kv in enumerate(context):
+            assert all(close(x[0], g[f"self_{c}.{j}"], 1e-3) for c, x in zip("kv", kv))
+        z = d.hidden(g["anchor_embed"][None], g["anchor_position"].item(), context,
+                     [(g[f"cross_k.{j}"][None], g[f"cross_v.{j}"][None]) for j in range(n)], d.config["num_proposals"])
         assert close(z[0], g["hidden"], 1e-3)
         assert (d.select(z, dec.logits(z), g["anchor_id"])[0] == g["proposal"]).all()

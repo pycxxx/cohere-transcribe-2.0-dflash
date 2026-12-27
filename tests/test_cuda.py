@@ -60,11 +60,15 @@ def test_draft_and_file(pair, tmp_path, seed):
     np.random.seed(seed)
     mx.random.seed(seed)
     m, c = pair
-    config = D.default_config("nano", m.config, [1, 3])
-    assert config == C.default_config("nano", c.config, [1, 3])
+    config = D.default_config("nano", m.config, [1, 3], [0, 1, 2])
+    assert config == C.default_config("nano", c.config, [1, 3], rank=256, **C.DESIGN, context_layers=[0, 1, 2])
     ref = D.Draft(config)
     ref.warm_start(m.decoder)
     ref.selector.next_embed = mx.random.normal(ref.selector.next_embed.shape)
+    for layer in ref.convs:
+        for conv in layer.values():
+            conv.base_kernel = conv.base_kernel + 0.1 * mx.random.normal(conv.base_kernel.shape)
+            conv.kernel_projection.weight = 0.01 * mx.random.normal(conv.kernel_projection.weight.shape)
     D.save(ref, tmp_path / "a", mx.float32)
     port = C.load(tmp_path / "a")
     bridged, ids = np.random.randn(2, 40, 1024).astype(np.float32), np.random.randint(300, 16000, (2, 30))
@@ -72,10 +76,14 @@ def test_draft_and_file(pair, tmp_path, seed):
 
     def run(dec, draft, arr, mask):
         cross, cm = dec.cross(arr(bridged)), mask(arr(lengths), 40)
-        i, p, r = arr(ids), arr(pos), arr(rows)
-        hs, cache = dec(i, cross, cm)
-        z = draft.hidden_packed(hs[r, p - 1], dec.embedding(i[r, p]), p, [cache[x] for x in (1, 3)],
-                                [cross[x] for x in (1, 3)], cm, 15).reshape(6, 15, 1024)
+        i, p, r, outputs = arr(ids), arr(pos), arr(rows), []
+        hs, _ = dec(i, cross, cm, outputs=outputs)
+        emb, kv = dec.embedding(i[r, p]), [cross[x] for x in (1, 3)]
+        if arr is mx.array:
+            z = draft.hidden_packed(emb, p, draft.context_kv(draft.features(outputs)), kv, cm, 15)
+        else:
+            z = draft.hidden_packed(hs[r, p - 1], emb, p, C.past(draft, None, outputs), kv, cm, 15)
+        z = z.reshape(6, 15, 1024)
         return z, dec.logits(z), i[r, p].reshape(-1)
 
     with torch.no_grad():

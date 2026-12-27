@@ -13,17 +13,19 @@ def speculate(target, draft, bridged, prompt, max_new=448, slots=None, propose=N
     dec = target.decoder
     cross = dec.cross(bridged)
     slots = slots or draft.config["num_proposals"]
-    hs, cache = dec(mx.array([prompt]), cross, None)
+    outputs = []
+    hs, cache = dec(mx.array([prompt]), cross, None, outputs=outputs)
+    context = draft.context_kv(draft.features(outputs))
     p = len(prompt)
-    h = hs[:, -1]
-    a = mx.argmax(dec.logits(h), axis=-1).item()
+    a = mx.argmax(dec.logits(hs[:, -1]), axis=-1).item()
     out, accepts = [a], []
     while a != EOS and len(out) < max_new:
         if propose is not None:
             d = propose(out, slots)
         else:
-            d = draft_pass(target, draft, a, p, h, cache, cross, slots)[0][0].tolist()
-        hs, cache = dec(mx.array([[a, *d]]), cross, None, cache)
+            d = draft_pass(target, draft, a, p, context, cross, slots)[0][0].tolist()
+        outputs = []
+        hs, cache = dec(mx.array([[a, *d]]), cross, None, cache, outputs)
         t = mx.argmax(dec.logits(hs), axis=-1)[0].tolist()
         n = 0
         while n < len(d) and d[n] == t[n]:
@@ -34,17 +36,19 @@ def speculate(target, draft, bridged, prompt, max_new=448, slots=None, propose=N
         new = new[: max_new - len(out)]
         out += new
         accepts.append(len(new))
-        h, a, p = hs[:, n], t[n], p + n + 1
+        rows = draft.context_kv(draft.features(outputs)[:, : n + 1], p)
+        context = [tuple(mx.concatenate(x, axis=2) for x in zip(*kv)) for kv in zip(context, rows)]
+        a, p = t[n], p + n + 1
         cache = [(k[:, :, :p], v[:, :, :p]) for k, v in cache]
         if new[-1] == EOS:
             break
     return out, accepts
 
 
-def draft_pass(target, draft, a, p, h, cache, cross, slots):
-    dec, layers = target.decoder, draft.config["target_layers"]
+def draft_pass(target, draft, a, p, context, cross, slots):
+    """Proposals after anchor `a` at position `p`; context: the draft's own K/V of the p tokens before it."""
+    dec = target.decoder
     anchor = mx.array([a])
-    z = draft.hidden(h, dec.embedding(anchor), mx.array([p]), [cache[m] for m in layers],
-                     [cross[m] for m in layers], mx.ones((1, 1, 1, p), mx.bool_), None, slots)
+    z = draft.hidden(dec.embedding(anchor), p, context, [cross[m] for m in draft.config["target_layers"]], slots)
     logits = dec.logits(z)
     return draft.select(z, logits, anchor), z, logits

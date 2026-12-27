@@ -203,8 +203,9 @@ class Decoder(nn.Module):
         """The cross-attention K/V of every layer from the bridged encoder output."""
         return [layer.cross_attention.keys_values(bridged) for layer in self.layers]
 
-    def __call__(self, ids, cross, cross_mask, past=None):
-        """Hidden states after the final norm, and every layer's self K/V (past included)."""
+    def __call__(self, ids, cross, cross_mask, past=None, outputs=None):
+        """Hidden states after the final norm, and every layer's self K/V (past included).
+        `outputs`: a list that receives every layer's output."""
         x = self.embedding(ids)
         n = ids.shape[1]
         p = 0 if past is None else past[0][0].shape[2]
@@ -219,6 +220,8 @@ class Decoder(nn.Module):
             x = x + layer.self_attention.attend(q, k, v, mask)
             x = x + layer.cross_attention(layer.cross_norm(x), *cross[i], cross_mask)
             x = x + layer.ffn(layer.ffn_norm(x))
+            if outputs is not None:
+                outputs.append(x)
         return self.final_norm(x), cache
 
     def logits(self, h):

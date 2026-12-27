@@ -38,18 +38,19 @@ def costs(target, draft, slots=SLOTS, frames=200, past=40):
     mx.random.seed(0)
     cross = dec.cross(mx.random.normal((1, frames, 1024)).astype(target.dtype))
     ids = mx.random.randint(300, 16000, (1, past))
-    hs, cache = dec(ids, cross, None)
-    mx.eval(cross, hs, cache)
+    outputs = []
+    _, cache = dec(ids, cross, None, outputs=outputs)
+    context = draft.context_kv(draft.features(outputs))
+    mx.eval(cross, cache, context)
 
-    def target_pass(tokens):
-        h, c = dec(tokens, cross, None, cache)
+    def target_pass(tokens, outputs=None):
+        h, c = dec(tokens, cross, None, cache, outputs)
         return mx.argmax(dec.logits(h), axis=-1), c
 
-    def propose(s):
-        return draft_pass(target, draft, 500, past, hs[:, -1], cache, cross, s)[0]
-
     def cycle(s):
-        return target_pass(mx.concatenate([mx.array([[500]]), propose(s)], axis=1))
+        props, outputs = draft_pass(target, draft, 500, past, context, cross, s)[0], []
+        checked = target_pass(mx.concatenate([mx.array([[500]]), props], axis=1), outputs)
+        return checked, draft.context_kv(draft.features(outputs), past)
 
     return {"one": fastest(lambda: target_pass(ids[:, :1])),
             "verify": {s: fastest(lambda s=s: target_pass(ids[:, : s + 1])) for s in slots},

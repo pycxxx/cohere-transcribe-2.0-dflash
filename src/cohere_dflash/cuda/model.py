@@ -22,7 +22,7 @@ TARGETS = {
 }
 EOS = 3
 DEVICE = "cuda" if torch.cuda.is_available() else "mps"      # MPS only to try the pipeline out
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 class RMSNorm(nn.Module):
@@ -338,23 +338,29 @@ def features(waves, device=DEVICE):
     return (mel - mean) / (std + EPSILON) * m, n
 
 
+# What differs between the designs compared by colab/ablation.py; a config with "ablation" is one of the others.
 # `masked`: the block is the anchor's row and one mask token's row per proposal, as in DFlash.
-OPTIONS = {"conv": False, "context_layers": None, "cross": True, "bidirectional": False, "masked": False,
-           "selector": True}
+FIRST = {"conv": False, "context_layers": None, "cross": True, "bidirectional": False, "masked": False,
+         "selector": True}      # format version 1
+DESIGN = {"conv": True, "cross": True, "bidirectional": True, "masked": True, "selector": True}
 MASK = 254      # <|spltoken33|>, which the target never uses
 GROUP = 16      # channels that share a dynamic coefficient
 
 
 def default_config(name, target_config, target_layers, num_proposals=15, rank=128, **options):
-    """The same `config.json` as `draft.default_config` writes, and `ablation` if any option is set."""
+    """The same `config.json` as `draft.default_config` writes, unless the options are not DESIGN's."""
     repo, revision = TARGETS[name]
     d = target_config["decoder_config"]
+    options = FIRST | options
+    context = options["context_layers"]
+    published = context and options == DESIGN | {"context_layers": context}
     return {
         "model_type": "cohere_asr_v2_dflash",
-        "format_version": FORMAT_VERSION,
+        "format_version": FORMAT_VERSION if published else 1,
         "target": {"repo": repo, "revision": revision, "model_type": "cohere_asr_v2",
                    "num_hidden_layers": d["num_hidden_layers"]},
         "target_layers": target_layers,
+        **({"context_layers": context} if published else {}),
         "num_hidden_layers": len(target_layers),
         "num_proposals": num_proposals,
         "hidden_size": d["hidden_size"],
@@ -367,9 +373,11 @@ def default_config(name, target_config, target_layers, num_proposals=15, rank=12
         "rope_theta": d["rope_parameters"]["rope_theta"],
         "vocab_size": d["vocab_size"],
         "eos_token_id": 3,
+        **({"conv": {"taps": 2, "group": GROUP}} if published else {}),
         "selector": {"top_k": 16, "rank": rank},
         "dtype": "bfloat16",
-    } | ({"ablation": OPTIONS | options} if options else {})
+        **({} if published else {"ablation": options}),
+    }
 
 
 class Selector(nn.Module):
@@ -408,7 +416,8 @@ class Draft(nn.Module):
         super().__init__()
         self.config = config
         d, k, s = config["hidden_size"], config["num_proposals"], config["selector"]
-        o = self.options = OPTIONS | config.get("ablation", {})
+        o = self.options = (FIRST | config.get("ablation", {}) if config["format_version"] == 1
+                            else DESIGN | {"context_layers": config["context_layers"]})
         if o["masked"]:
             self.register_buffer("mask_embed", torch.zeros(d))
         else:
@@ -533,7 +542,7 @@ def save(draft, path, dtype=torch.bfloat16):
 def load(path):
     path = Path(path)
     config = json.loads((path / "config.json").read_text())
-    if config["format_version"] != FORMAT_VERSION:
+    if config["format_version"] not in (1, FORMAT_VERSION):
         raise ValueError(f"format_version {config['format_version']}, expected {FORMAT_VERSION}")
     draft = Draft(config)
     draft.load_state_dict(load_file(path / "model.safetensors"))

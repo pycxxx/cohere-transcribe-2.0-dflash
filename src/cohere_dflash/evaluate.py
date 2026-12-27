@@ -25,14 +25,16 @@ def proposals(target, draft, data, batch, slots, blocks=48):
     bridged, lengths, ids, counts, plen = data.load(batch)
     dec, layers = target.decoder, draft.config["target_layers"]
     cross, cm = dec.cross(bridged), cross_mask(lengths, bridged.shape[1])
-    hs, cache = dec(ids, cross, cm)
+    outputs = []
+    dec(ids, cross, cm, outputs=outputs)
+    context = draft.context_kv(draft.features(outputs))
     parts, longest = [], int(counts.max())
     for s in range(0, longest, blocks):
         pos = plen + mx.arange(s, min(s + blocks, longest))
         n = len(pos)
         anchors = ids[:, pos]
-        z = draft.hidden_packed(hs[:, pos - 1], dec.embedding(anchors), mx.broadcast_to(pos[None], anchors.shape),
-                                [cache[m] for m in layers], [cross[m] for m in layers], cm, slots)
+        z = draft.hidden_packed(dec.embedding(anchors), mx.broadcast_to(pos[None], anchors.shape), context,
+                                [cross[m] for m in layers], cm, slots)
         z = z.reshape(-1, slots, z.shape[-1])
         out = draft.select(z, dec.logits(z), anchors.reshape(-1)).reshape(-1, n, slots)
         mx.eval(out)
@@ -41,18 +43,18 @@ def proposals(target, draft, data, batch, slots, blocks=48):
 
 
 def sweep(target, draft, data, counts):
-    """{slots: {(pack, lang, mode): [tokens, passes]}}. The slots are causal, so one pass serves every count."""
+    """{slots: {(pack, lang, mode): [tokens, passes]}}. A block's rows see each other, so each count is a pass."""
     total = {c: defaultdict(lambda: [0, 0]) for c in counts}
     order = sorted(range(len(data.items)), key=lambda i: data.items[i][0]["frames"])
     for s in range(0, len(order), 12):
         gpu.wait()
         for mode in MODES:
             batch = [(i, mode) for i in order[s : s + 12]]
-            props, _ = proposals(target, draft, data, batch, max(counts))
-            for (i, _), p in zip(batch, props):
-                r = data.items[i][0]
-                for c in counts:
-                    w = walk(r["tokens"][mode], p[:, :c])
+            for c in counts:
+                props, _ = proposals(target, draft, data, batch, c)
+                for (i, _), p in zip(batch, props):
+                    r = data.items[i][0]
+                    w = walk(r["tokens"][mode], p)
                     e = total[c][r["pack"], r["lang"], mode]
                     e[0] += sum(w)
                     e[1] += len(w)

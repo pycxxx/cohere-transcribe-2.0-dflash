@@ -12,7 +12,7 @@ from .decode import draft_pass
 from .draft import Draft, default_config, load, save
 from .target import TARGETS, Target, features, greedy
 
-FIXTURE_LAYERS = {"2b": [4, 7], "nano": [3]}
+FIXTURE_LAYERS = {"2b": ([4, 7], [1, 3, 6]), "nano": ([3], [0, 2])}      # target_layers, context_layers
 
 
 def write_parity(name: str, path: Path):
@@ -31,19 +31,22 @@ def write_parity(name: str, path: Path):
     cross = dec.cross(enc)
     for case, count in (("first", 1), ("middle", len(ids) // 2)):
         seq = prompt + ids[: count - 1]
-        hs, cache = dec(mx.array([seq]), cross, None)
-        a, p, h = ids[count - 1], len(seq), hs[:, -1]
-        prop, z, logits = draft_pass(target, draft, a, p, h, cache, cross, draft.config["num_proposals"])
+        outputs = []
+        dec(mx.array([seq]), cross, None, outputs=outputs)
+        a, p, context = ids[count - 1], len(seq), draft.context_kv(draft.features(outputs))
+        prop, z, logits = draft_pass(target, draft, a, p, context, cross, draft.config["num_proposals"])
         order = mx.argsort(-logits[0], axis=-1)[:, : draft.config["selector"]["top_k"]]
         t = {
-            "anchor_id": mx.array([a]), "anchor_position": mx.array([p]), "target_hidden": h[0],
+            "anchor_id": mx.array([a]), "anchor_position": mx.array([p]),
             "anchor_embed": dec.embedding(mx.array([a]))[0], "hidden": z[0],
             "candidate_ids": order.astype(mx.int32),
             "candidate_logits": mx.take_along_axis(logits[0], order, axis=-1),
             "proposal": prop[0].astype(mx.int32),
         }
+        for i, m in enumerate(draft.config["context_layers"]):
+            t[f"target_output.{i}"] = outputs[m][0]
         for j, m in enumerate(layers):
-            t[f"self_k.{j}"], t[f"self_v.{j}"] = (x[0] for x in cache[m])
+            t[f"self_k.{j}"], t[f"self_v.{j}"] = (x[0] for x in context[j])
             t[f"cross_k.{j}"], t[f"cross_v.{j}"] = (x[0] for x in cross[m])
         out |= {f"{case}.{k}": mx.contiguous(v) for k, v in t.items()}
     mx.save_safetensors(str(path / "parity.safetensors"), out)
@@ -52,7 +55,7 @@ def write_parity(name: str, path: Path):
 def fixture(name: str, path: Path):
     mx.random.seed(0)
     config = json.loads((Target(name, encoder=False).dir / "config.json").read_text())
-    draft = Draft(default_config(name, config, FIXTURE_LAYERS[name]))
+    draft = Draft(default_config(name, config, *FIXTURE_LAYERS[name]))
     draft.warm_start(Target(name, encoder=False).decoder)
     draft.selector.next_embed = mx.random.normal(draft.selector.next_embed.shape) * 0.1
     save(draft, path)

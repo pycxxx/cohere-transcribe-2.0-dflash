@@ -1,4 +1,4 @@
-"""Train a draft: `python -m cohere_dflash.train TARGET RUN_DIR --layers 2,3 --steps N`.
+"""Train a draft: `python -m cohere_dflash.train TARGET RUN_DIR --layers 1,3 --context 0,1,2,3 --steps N`.
 
 The target is frozen; labels are its own greedy tokens. A run resumes from RUN_DIR/last when it exists.
 """
@@ -24,9 +24,9 @@ from .target import Target, cross_mask
 
 
 def loss_fn(draft, ctx, weight_scale):
-    h, emb, pos, self_kv, cross_kv, cm, anchors, labels, valid, table = ctx
+    emb, pos, rows, cross_kv, cm, anchors, labels, valid, table = ctx
     slots = labels.shape[-1]
-    z = draft.hidden_packed(h, emb, pos, self_kv, cross_kv, cm, slots)
+    z = draft.hidden_packed(emb, pos, draft.context_kv(rows), cross_kv, cm, slots)
     base = z.astype(mx.bfloat16) @ table.T
     prev = mx.concatenate([anchors[..., None], labels[..., :-1]], axis=-1)
     g = draft.selector.prev_embed[prev] * draft.selector.gate_proj(z)
@@ -46,7 +46,8 @@ def prepare(target, draft, loaded, rng, blocks, slots):
     bridged, lengths, ids, counts, plen = loaded
     dec, layers = target.decoder, draft.config["target_layers"]
     cross, cm = dec.cross(bridged), cross_mask(lengths, bridged.shape[1])
-    hs, cache = dec(ids, cross, cm)
+    outputs = []
+    dec(ids, cross, cm, outputs=outputs)
     b, width = ids.shape
     # An anchor is any generated token but EOS.
     pick = np.stack([rng.integers(0, max(1, c - 1), blocks) for c in counts])
@@ -58,8 +59,8 @@ def prepare(target, draft, loaded, rng, blocks, slots):
     pos, rows = mx.array(pos), mx.arange(b)[:, None]
     anchors = ids[rows, pos]
     labels = ids[rows[..., None], at]
-    ctx = (hs[rows, pos - 1], dec.embedding(anchors), pos, [cache[m] for m in layers],
-           [cross[m] for m in layers], cm, anchors, labels, valid, dec.embedding.weight)
+    ctx = (dec.embedding(anchors), pos, draft.features(outputs), [cross[m] for m in layers], cm, anchors,
+           labels, valid, dec.embedding.weight)
     return tree_map(mx.stop_gradient, ctx)
 
 
@@ -67,9 +68,10 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("target")
     a.add_argument("run", type=Path)
-    a.add_argument("--layers", default="3")
+    a.add_argument("--layers", default="1,3", help="target layers the draft's start from")
+    a.add_argument("--context", default="0,1,2,3", help="target layers whose outputs are its context")
     a.add_argument("--slots", type=int, default=15)
-    a.add_argument("--rank", type=int, default=128)
+    a.add_argument("--rank", type=int, default=256)
     a.add_argument("--steps", type=int, default=4000)
     a.add_argument("--lr", type=float, default=6e-4)
     a.add_argument("--warmup", type=int, default=200)
@@ -85,8 +87,8 @@ def main():
 
     mx.random.seed(0)
     target = Target(a.target, encoder=False)
-    layers = [int(x) for x in a.layers.split(",")]
-    draft = Draft(default_config(a.target, target.config, layers, a.slots, a.rank))
+    layers, context = ([int(x) for x in y.split(",")] for y in (a.layers, a.context))
+    draft = Draft(default_config(a.target, target.config, layers, context, a.slots, a.rank))
     draft.warm_start(target.decoder)
     data = Features(a.target, a.split, a.packs)
     dev = Features(a.target, "dev" if a.split == "train" else a.split)

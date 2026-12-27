@@ -1,9 +1,14 @@
-# Draft format, version 1
+# Draft format, version 2
 
 A draft proposes up to `K = num_proposals` tokens in one forward pass; the target
-verifies them in one pass. The draft is a few of the target's own kind of decoder
-layers. It has **no context pass**: its self-attention reads K/V the target has
-already cached, and its cross-attention reads the target's cached cross K/V.
+verifies them in one pass. It is [DFlash 2](https://inco.ai/blog/dflash2/) with
+cross-attention: a masked block whose rows see each other, context fused from several of
+the target's layers, a small dynamic convolution around every sublayer, and a selector.
+The draft's layers also attend to the target's encoder output, through the cross K/V that
+the target has already cached.
+
+Version 1, which had no convolution and read the target's self-attention K/V as it was,
+is in this file at commit `e64ac06`.
 
 The reference implementation is `src/cohere_dflash/draft.py` (model) and
 `src/cohere_dflash/decode.py` (the loop).
@@ -22,17 +27,19 @@ The reference implementation is `src/cohere_dflash/draft.py` (model) and
 | Field | Meaning |
 | --- | --- |
 | `model_type` | `cohere_asr_v2_dflash` |
-| `format_version` | `1`; refuse any other |
+| `format_version` | `2`; refuse any other |
 | `target.repo`, `target.revision` | The target checkpoint the draft was trained on |
 | `target.model_type`, `target.num_hidden_layers` | `cohere_asr_v2`; 8 for the 2B, 4 for Nano. Refuse a target that differs |
-| `target_layers` | One 0-based target decoder layer `m[j]` per draft layer `j`: the layer whose K/V it reads |
+| `target_layers` | One 0-based target decoder layer `m[j]` per draft layer `j`: the layer whose cross-attention K/V it reads |
+| `context_layers` | The `n` target decoder layers, 0-based, whose outputs are the draft's context, in the order `fc` takes them |
 | `num_hidden_layers` | `L`, the number of draft layers, `len(target_layers)` |
 | `num_proposals` | `K`, the most tokens one draft pass proposes. An engine may use fewer (below) |
+| `conv.taps`, `conv.group` | 2; 16, the channels that share a dynamic coefficient |
 | `hidden_size` D, `num_attention_heads` H, `num_key_value_heads` G, `head_dim` d, `intermediate_size` F, `rms_norm_eps`, `rope_theta`, `vocab_size` V | Equal to the target decoder's: 1024, 8, 4, 128, 3072, 2.44140625e-10, 10000, 16384 |
 | `eos_token_id` | 3 |
 | `selector.top_k` C, `selector.rank` R | Candidates per slot, and the width of the selector |
 
-`L` and `target_layers` differ between drafts; an engine should read them, not
+`L`, `target_layers` and `context_layers` differ between drafts; an engine should read them, not
 assume them.
 
 ## Tensors
@@ -41,8 +48,9 @@ Matrices are stored `[outputs, inputs]`, as in the target checkpoint. No tensor 
 
 | Name | Shape |
 | --- | --- |
-| `slot_embed` | `[K, D]` |
-| `context_proj.weight` | `[D, 2D]` |
+| `mask_embed` | `[D]` |
+| `fc.weight` | `[D, n D]` |
+| `hidden_norm.weight` | `[D]` |
 | `layers.{j}.self_norm.weight` | `[D]` |
 | `layers.{j}.self_attention.{q_proj,o_proj}.weight` | `[D, D]` |
 | `layers.{j}.self_attention.{k_proj,v_proj}.weight` | `[G d, D]` |
@@ -53,6 +61,8 @@ Matrices are stored `[outputs, inputs]`, as in the target checkpoint. No tensor 
 | `layers.{j}.ffn_norm.weight` | `[D]` |
 | `layers.{j}.ffn.{gate_proj,up_proj}.weight` | `[F, D]` |
 | `layers.{j}.ffn.down_proj.weight` | `[D, F]` |
+| `convs.{j}.{self,cross,ffn}.base_kernel` | `[2, 2, D]`: stage, tap, channel |
+| `convs.{j}.{self,cross,ffn}.kernel_projection.weight` | `[4 D / 16, D]` |
 | `final_norm.weight` | `[D]` |
 | `selector.prev_embed`, `selector.next_embed` | `[V, R]` |
 | `selector.gate_proj.weight` | `[R, D]` |
@@ -60,50 +70,74 @@ Matrices are stored `[outputs, inputs]`, as in the target checkpoint. No tensor 
 Shared with the target and not stored: the token embedding `E` (`[V, D]`,
 unscaled), which is also the output head.
 
+## Context
+
+The draft keeps self K/V of its own for every committed token before the anchor. They are
+made from the target's work, in the pass that runs those tokens:
+
+```
+f    = concat(output of target layer m at the token's row, for m in context_layers)    # [n D]
+c    = rms(fc @ f, hidden_norm)
+K[j] = rope(rms(k_proj c, k_norm))     # with layer j's own projections, at the token's position
+V[j] = v_proj c
+```
+
+The output of a target layer is the residual stream after it, before any final norm.
+`rms(x, w) = w * x / sqrt(mean(x^2) + rms_norm_eps)`, as in the target.
+
 ## Draft pass
 
 State when a draft pass starts:
 
 - `a`: the **anchor**, the last committed token. The target has not consumed it.
-- `p`: the anchor's position; the target's self K/V cover positions `0 .. p-1`,
-  the prompt included.
-- `h`: the target's hidden state at position `p-1` **after its final norm**, the
-  vector whose logits produced `a`.
+- `p`: the anchor's position; the context covers positions `0 .. p-1`, the prompt included.
 
-`rms(x, w) = w * x / sqrt(mean(x^2) + rms_norm_eps)`, as in the target. For slots
-`s = 0 .. S-1`, `S <= K`:
+A pass with `S <= K` proposals has a block of `S + 1` rows, at positions `p .. p + S`:
 
 ```
-c    = context_proj @ concat(h, E[a])          # one row, shared by the slots
-x[s] = c + slot_embed[s]
+x[0] = E[a];  x[1 .. S] = mask_embed
 for j in 0 .. L-1:                             # m = target_layers[j]
     y    = rms(x, self_norm)
-    q, k = rope(rms(q_proj y, q_norm)), rope(rms(k_proj y, k_norm))   # slot s is at position p + s
-    v    = v_proj y
-    K, V = concat(target self K/V of layer m at 0 .. p-1, own k, v)
-    x   += o_proj attention(q, K, V)           # slot s sees all p target rows and own rows 0 .. s
+    x   += conv(j, self, y, attention over concat(K[j], own k), concat(V[j], own v))
     y    = rms(x, cross_norm)
-    q    = rms(q_proj y, q_norm)               # no RoPE
-    x   += o_proj attention(q, target cross K/V of layer m)           # every valid encoder frame
+    x   += conv(j, cross, y, attention over the target's cross K/V of layer m)
     y    = rms(x, ffn_norm)
-    x   += down_proj(silu(gate_proj y) * up_proj y)
-z[s]      = rms(x[s], final_norm)
+    x   += conv(j, ffn, y, down_proj(silu(gate_proj .) * up_proj .))
+z[s]      = rms(x[s + 1], final_norm)          # row 0 gives no proposal
 logits[s] = E @ z[s]
 ```
 
+In self-attention every row sees the whole context and **all rows of the block**, those
+after it too; `q` and `k` are normed, then rotated at the row's position. Cross-attention
+has a normed `q`, no RoPE, and sees every valid encoder frame. The block's own `k` and `v`
+are dropped after the pass.
+
 QK norm is per head over `d`; RoPE is the target's (rotate-half, `rope_theta`),
 applied after QK norm; attention is scaled by `d^-0.5`; `G` K/V heads each serve
-`H / G` consecutive query heads. The target's cached keys are the ones the target
-itself uses: normed and rotated for self-attention, normed for cross-attention.
+`H / G` consecutive query heads. The target's cached cross keys are normed already.
+`o_proj` is part of both attentions above.
 
-The slots are causal, so slot `s` never depends on later slots. Running fewer
-slots gives exactly the first rows of the full pass, and an engine is free to
-choose `S <= K` per pass.
+### Convolution
+
+`conv(j, n, y, f)` wraps a sublayer `f`. Its coefficients come from the normed input `y`
+for both stages, before any convolution:
+
+```
+g      = kernel_projection @ y[i], as [2 stages, 2 taps, D / 16], each value repeated for its 16 channels
+k[s,t] = base_kernel[s, t] + g[s, t]
+u[i]   = y[i] * k[0,0] + y[i-1] * k[0,1]       # stage 0, on the input
+w      = f(u)
+out[i] = w[i] * k[1,0] + w[i-1] * k[1,1]       # stage 1, on the output, before the residual
+```
+
+`k` is row `i`'s own in both terms, and the row before row 0 is zero.
+
+Since rows see later ones, a pass with fewer proposals is **not** the first rows of a
+longer one: choose `S` before the pass. An engine is free to choose it for every pass.
 
 ### Selector
 
-Slot `s` proposes the token for position `p + 1 + s`. The slots' logits are
-independent of one another; the selector then walks them in order:
+Slot `s` proposes the token for position `p + 1 + s`. The selector walks the slots in order:
 
 ```
 prev = a
@@ -120,21 +154,22 @@ Ties go to any candidate: proposals never change the output, only the speed.
 ## Decoding loop
 
 ```
-prefill the target with the prompt (P tokens, positions 0 .. P-1)
-a = argmax(logits at P-1);  h = final-normed hidden state at P-1;  p = P
+prefill the target with the prompt (P tokens, positions 0 .. P-1); context = that of all P rows
+a = argmax(logits at P-1);  p = P
 output = [a]
 while a != EOS and len(output) < limit:
-    d[0 .. S-1] = draft pass (a, p, h)
+    d[0 .. S-1] = draft pass (a, p)
     run the target on [a, d[0], .., d[S-1]] at positions p .. p+S, appending K/V
     t[i] = argmax of the target's logits at row i, i = 0 .. S
     n = the largest count with d[i] == t[i] for every i < n
     new = t[0 .. n]                            # n accepted tokens and one of the target's
     cut new after the first EOS, and at the limit; append it to output
     keep the target's K/V for positions 0 .. p+n; drop the rest
-    h = the target's final-normed hidden state at row n;  a = t[n];  p = p + n + 1
+    append the context of rows 0 .. n
+    a = t[n];  p = p + n + 1
 ```
 
-- The first draft pass needs nothing special: the prefill supplies `h` and `a`.
+- The first draft pass needs nothing special: the prefill supplies the context and `a`.
 - A draft may propose EOS. If EOS is among the committed tokens, decoding ends
   there and later tokens are dropped.
 - Every committed token is an argmax of the target, so the output is the target's
@@ -153,10 +188,11 @@ Cases are prefixed `first.` (right after the prefill) and `middle.`.
 | Tensor | Shape | |
 | --- | --- | --- |
 | `anchor_id`, `anchor_position` | `[1]` I32 | `a`, `p` |
-| `target_hidden`, `anchor_embed` | `[D]` | `h`, `E[a]` |
-| `self_k.{j}`, `self_v.{j}` | `[G, p, d]` | Target K/V that draft layer `j` reads |
-| `cross_k.{j}`, `cross_v.{j}` | `[H, T, d]` | The same for cross-attention; all `T` frames are valid |
-| `hidden` | `[K, D]` | `z` |
+| `anchor_embed` | `[D]` | `E[a]` |
+| `target_output.{i}` | `[p, D]` | The output of target layer `context_layers[i]` |
+| `self_k.{j}`, `self_v.{j}` | `[G, p, d]` | The draft layer's context K/V, made from them |
+| `cross_k.{j}`, `cross_v.{j}` | `[H, T, d]` | The target's K/V that draft layer `j` reads; all `T` frames are valid |
+| `hidden` | `[K, D]` | `z`, for `S = K` |
 | `candidate_ids`, `candidate_logits` | `[K, C]` I32, FP32 | In descending order of logit |
 | `proposal` | `[K]` I32 | The selector's path |
 
