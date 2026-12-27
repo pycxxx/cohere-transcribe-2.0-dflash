@@ -1,7 +1,7 @@
 #!/bin/bash
 # On the Mac: get a GPU (an A100, after ROUNDS refusals an L4), wait for the user to mount Drive, train the draft
 # from the features kept there, fetch the results. Checkpoints go to Drive every 2,500 steps.
-# usage: full_drive.sh OUT_DIR 'RUN_X=...|RUN_Y=...'
+# usage: [ADOPT=1] full_drive.sh OUT_DIR 'RUN_X=...|RUN_Y=...'
 set -u
 out=$1 vars=$2 s=dflash-full rounds=${ROUNDS:-3} started=
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p "$out"
@@ -13,7 +13,14 @@ release() { [ "$started" ] && { say "left running"; return; }; colab stop -s $s 
 trap release EXIT; trap 'exit 1' INT TERM
 COPYFILE_DISABLE=1 tar czf "$out/code.tgz" -C "$here/.." src -C "$here" ablation.py
 round=1
-while :; do
+# ADOPT=1: take over a runtime opened in the browser, whichever of the two GPUs it got.
+while [ "${ADOPT:-}" ]; do
+  for gpu in A100 L4; do
+    ~/.local/share/uv/tools/google-colab-cli/bin/python "$here/adopt.py" $s $gpu 2>&1 | grep -q adopted && { mem=browser; break 2; }
+  done
+  sleep 5
+done
+while [ ! "${ADOPT:-}" ]; do
   [ $round -le $rounds ] && gpu=A100 || gpu=L4
   for mem in "" --high-mem; do
     [ $gpu = L4 ] && [ "$mem" ] && continue
