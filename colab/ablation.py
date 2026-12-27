@@ -26,10 +26,12 @@ OPTIONS = {
     "C": ["--rank", "256"],
     "D": ["--conv", "--rank", "256"],
     "E": ["--conv", "--rank", "256", "--context", "1,2,3,4,5,6"],       # a context pass, as in DFlash 2
+    "F": ["--dflash", "2", "--rank", "256", "--context", "1,2,3,4,5"],  # DFlash 2 and the cross-attention
 }
 RUNS = E("RUN_VARIANTS", "A-0 D-0 E-0").split()                         # variant-seed
-STALL, LIMIT = 15, float(E("RUN_LIMIT", "2"))       # hours; 5 on an L4, which costs under a third of an A100
-OUT = KEEP / "ablation"
+STALL, LIMIT = 25, float(E("RUN_LIMIT", "2"))       # hours; 5 on an L4, which costs under a third of an A100
+OUT = KEEP / E("RUN_OUT", "ablation")
+OLD = E("RUN_OLD", "").split()             # published drafts to test beside the runs
 SHARE = float(E("RUN_SHARE", "0.6"))       # of the training packs; 20,000 steps read about 320,000 clips
 COLAB = "google.colab" in sys.modules or Path("/content").exists()
 env = os.environ | {"PYTHONPATH": str(WORK / "src"), "HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONWARNINGS": "ignore",
@@ -38,9 +40,10 @@ began = moved = time.time()
 running, kept, lock, failed = [], set(), threading.Lock(), []
 
 
-def say(*x):
+def say(*x, progress=True):
     global moved
-    moved = time.time()
+    if progress:
+        moved = time.time()
     line = time.strftime("%H:%M:%S ") + " ".join(map(str, x))
     with lock:
         print(line, flush=True)
@@ -115,18 +118,22 @@ def restore():
     files = [f for f in (KEEP / root).glob("*/*") if f.suffix in (".feat", ".scale", ".jsonl")]
     if not files:
         raise RuntimeError(f"no features in {KEEP / root}")
-    # Batches are read at random, so the training packs should fit in memory: take the same share of every language.
+    # Batches are read at random from memory-mapped files. Up to RUN_SHARE of every language is taken; without
+    # RUN_FROM_DISK, no more than fits in memory.
     packs = {}
     for f in files:
         if f.suffix == ".feat" and f.parent.name == "train":
             packs.setdefault(f.stem.rsplit("_", 1)[1], []).append(f)
-    room, full = memory("MemTotal") * 0.7, sum(f.stat().st_size for v in packs.values() for f in v)
+    disk = shutil.disk_usage(WORK).free
+    room = disk - 40e9 if E("RUN_FROM_DISK") else memory("MemTotal") * 0.7
+    full = sum(f.stat().st_size for v in packs.values() for f in v)
     share, chosen = min(1.0, SHARE, room / full), set()
     for v in packs.values():
         v.sort(key=lambda f: hashlib.md5(f.stem.encode()).hexdigest())
         chosen.update(f.stem for f in v[: max(1, round(len(v) * share))])
     files = [f for f in files if f.parent.name != "train" or f.stem in chosen]
-    say(f"training on {len(chosen)} of {sum(map(len, packs.values()))} packs; {memory('MemTotal') / 1e9:.0f} GB memory")
+    say(f"training on {len(chosen)} of {sum(map(len, packs.values()))} packs; {memory('MemTotal') / 1e9:.0f} GB memory, "
+        f"{disk / 1e9:.0f} GB of disk free")
     todo = [(f, WORK / f.relative_to(KEEP)) for f in files]
     todo += [(f, WORK / "runs" / f.relative_to(OUT / "runs")) for f in (OUT / "runs").glob("*/*/*") if f.suffix != ".tmp"]
     todo.append((KEEP / "overlap.json", WORK / "data/overlap.json"))
@@ -159,7 +166,7 @@ def main():
     threading.Thread(target=watchdog, daemon=True).start()
     if COLAB:
         gpu = subprocess.check_output("nvidia-smi --query-gpu=name --format=csv,noheader", shell=True, text=True).strip()
-        if "L4" in gpu:
+        if "L4" in gpu and "RUN_LIMIT" not in os.environ:
             LIMIT = 5.0
         say(gpu, f"up to {LIMIT:.0f} h")
     restore()
@@ -177,13 +184,16 @@ def main():
         if time.time() - last > 300:
             last = time.time()
             keep_runs()
+            say(f"{memory('MemAvailable') / 1e9:.0f} GB of memory and {shutil.disk_usage(WORK).free / 1e9:.0f} GB of "
+                "disk free", progress=False)
     for p in train:
         if p.poll() != 0 and any(q.poll() for q in train):
             [q.terminate() for q in train if q.poll() is None]
         finish(p)
     time.sleep(6)
     keep_runs()
-    finish(start("eval", "cohere_dflash.cuda.evaluate", TARGET, "test", "result.json", *(f"runs/{r}/best" for r in RUNS)))
+    finish(start("eval", "cohere_dflash.cuda.evaluate", TARGET, "test", "result.json", *OLD,
+                 *(f"runs/{r}/best" for r in RUNS)))
     copy(WORK / "result.json", OUT / "result.json")
     say("RESULT", json.dumps({r: open(WORK / f"runs/{r}/log.txt").read().strip().splitlines()[-1] for r in RUNS}))
     say("ALL DONE")
@@ -204,6 +214,10 @@ finally:
             from google.colab import drive
 
             drive.flush_and_unmount()
+            (WORK / "SAVED").touch()
+            until = time.time() + 60 * float(E("RUN_HOLD", "0"))       # for the results to be fetched
+            while time.time() < until and not (WORK / "FETCHED").exists():
+                time.sleep(5)
         finally:
             release()
     if failed:
