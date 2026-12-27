@@ -16,10 +16,14 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from safetensors.torch import load_file
+from torch.utils.checkpoint import checkpoint as recompute
 
 from ..accept import ratio, walk
 from ..dataset import MODES, Features
 from .model import Draft, Target, cross_mask, default_config, load, past, save
+
+CLIPS = 4       # whose logits are in memory at once
+ROWS = 1024     # the same in a test, in blocks
 
 
 def to_device(arrays, device, dtype):
@@ -52,20 +56,25 @@ def loss_fn(draft, ctx, decay):
     h, emb, pos, self_kv, cross_kv, cm, anchors, labels, valid, table = ctx
     slots = labels.shape[-1]
     z = draft.hidden_packed(h, emb, pos, self_kv, cross_kv, cm, slots)
-    base = F.linear(z, table)
-    full = base
     prev = torch.cat([anchors[..., None], labels[..., :-1]], -1)
-    if draft.options["selector"]:
-        sel = draft.selector
-        full = base + F.linear(sel.prev_embed[prev] * sel.gate_proj(z), sel.next_embed)
     w = valid * torch.exp(-torch.arange(slots, device=z.device) / decay)
-    norm = w.sum().clamp_min(1)
 
-    def ce(x):
-        return (F.cross_entropy(x.float().flatten(0, -2), labels.flatten(), reduction="none") * w.flatten()).sum() / norm
+    def part(z, prev, labels, valid, w):
+        def ce(x):
+            return (F.cross_entropy(x.float().flatten(0, -2), labels.flatten(), reduction="none") * w.flatten()).sum()
 
-    hit = ((full.argmax(-1) == labels) * valid).sum((0, 1)) / valid.sum((0, 1)).clamp_min(1)
-    return ce(full) + (0.3 * ce(base) if draft.options["selector"] else 0), hit.detach()
+        base = full = F.linear(z, table)
+        if draft.options["selector"]:
+            sel = draft.selector
+            full = base + F.linear(sel.prev_embed[prev] * sel.gate_proj(z), sel.next_embed)
+        hits = ((full.argmax(-1) == labels) * valid).sum((0, 1))
+        return ce(full) + (0.3 * ce(base) if draft.options["selector"] else 0), hits.detach()
+
+    # Logits over the vocabulary are the largest arrays, so a few clips at a time, made again for the gradient.
+    parts = [recompute(part, *x, use_reentrant=False, preserve_rng_state=False)
+             for x in zip(*(v.split(CLIPS) for v in (z, prev, labels, valid, w)))]
+    loss, hits = (sum(x) for x in zip(*parts))
+    return loss / w.sum().clamp_min(1), hits / valid.sum((0, 1)).clamp_min(1)
 
 
 @torch.no_grad()
@@ -91,7 +100,9 @@ def evaluate(target, draft, data, blocks=48, slots=None):
                 z = draft.hidden_packed(hs[:, pos - 1].float(), dec.embedding(anchors).float(),
                                         pos.expand(len(batch), -1), seen,
                                         [cross[m] for m in layers], cm, slots).flatten(0, 1)
-                parts.append(draft.select(z, dec.logits(z), anchors.flatten()).reshape(len(batch), -1, slots))
+                chosen = [draft.select(y, dec.logits(y), t)
+                          for y, t in zip(z.split(ROWS), anchors.flatten().split(ROWS))]
+                parts.append(torch.cat(chosen).reshape(len(batch), -1, slots))
             for (i, _), p in zip(batch, torch.cat(parts, 1).cpu().numpy()):
                 r = data.items[i][0]
                 w, e = walk(r["tokens"][mode], p), total[r["pack"], r["lang"], mode]
@@ -154,10 +165,11 @@ def main():
     (a.run / "args.json").write_text(json.dumps(vars(a) | {"clips": len(data.items)}, default=str, indent=1))
     step, best, last = 0, 0.0, a.run / "last"
     if (last / "state.pt").exists():
-        st = torch.load(last / "state.pt", map_location=target.device, weights_only=True)
+        st = torch.load(last / "state.pt", map_location="cpu", weights_only=True)
         step, best = st["step"], st["best"]
         draft.load_state_dict(load_file(last / "model.safetensors"))
         opt.load_state_dict(st["opt"])
+        del st
         print("resumed at", step, flush=True)
     log = open(a.run / "log.txt", "a")
 

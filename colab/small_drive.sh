@@ -1,7 +1,7 @@
 #!/bin/bash
 # On the Mac: wait for GPU ($1, or cpu), upload the small sample, run it, fetch the results, release the VM.
 # With ADOPT=SECONDS it looks that often for a runtime opened in the browser instead of asking for one.
-# usage: small_drive.sh A100|cpu OUT_DIR [ENV=... ...]
+# usage: small_drive.sh A100|L4|cpu OUT_DIR [ENV=... ...]     (an L4 has 22 GB: RUN_AT_ONCE=1)
 set -u
 gpu=$1 out=$2 s=dflash-small-$1; shift 2
 here=$(cd "$(dirname "$0")" && pwd); parts=${PARTS:-/Volumes/owc/dflash/small/parts}

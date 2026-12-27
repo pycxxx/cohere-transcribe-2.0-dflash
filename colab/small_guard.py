@@ -11,7 +11,7 @@ def guard():
         time.sleep(30)
         now, logs, done = time.time(), [f.stat().st_mtime for f in work.glob("*.log")], work / "DONE"
         stuck = now - max(logs) > 900 if logs else now - began > 2400
-        if stuck or now - began > 2.5 * 3600 or (done.exists() and now - done.stat().st_mtime > 600):
+        if stuck or now - began > 5 * 3600 or (done.exists() and now - done.stat().st_mtime > 600):
             runtime.unassign()
 
 
