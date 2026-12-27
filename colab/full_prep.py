@@ -12,8 +12,11 @@ def guard():
         runtime.unassign()
 
 
-threading.Thread(target=guard, daemon=True).start()
+if "guarding" not in globals():
+    guarding = threading.Thread(target=guard, daemon=True)
+    guarding.start()
 print("GUARDED")
 subprocess.run("pip install -q 'transformers[audio]==5.27.1' safetensors tokenizers", shell=True, check=True)
 print(subprocess.run("nvidia-smi --query-gpu=name,memory.total --format=csv,noheader; nproc; free -g | sed -n 2p; "
                      "df -h /content | tail -1", shell=True, capture_output=True, text=True).stdout)
+print("PREPARED")

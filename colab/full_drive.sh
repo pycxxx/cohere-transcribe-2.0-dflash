@@ -31,25 +31,33 @@ while [ ! "${ADOPT:-}" ]; do
   round=$((round + 1))
 done
 say "GOT $gpu $mem"
-r=$(T=600 colab exec -s $s --timeout 500 -f "$here/full_prep.py" 2>&1); echo "$r" | tail -6
-case "$r" in *GUARDED*$gpu*) ;; *) say "not prepared"; exit 1;; esac
-colab upload -s $s "$out/code.tgz" /content/code.tgz | tail -1
+# Any single request may time out, so each step is tried again, and each may run twice without harm.
+again() {       # again WANTED COMMAND...: up to ten tries until the output has WANTED
+  local want=$1 i; shift
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    r=$("$@" 2>&1); case "$r" in *$want*) echo "$r" | tail -6; return 0;; esac
+    say "try $i: $(echo "$r" | tr '\n' ' ' | tail -c 200)"; sleep 10
+  done
+  return 1
+}
+T=400 again "PREPARED" colab exec -s $s --timeout 350 -f "$here/full_prep.py" || { say "not prepared"; exit 1; }
+again Uploaded colab upload -s $s "$out/code.tgz" /content/code.tgz || exit 1
 say "WAITING FOR DRIVE: colab drivemount -s $s"
-until py 'import os; print("MOUNTED" if os.path.isdir("/content/drive/MyDrive/dflash-2b-spoken") else "not yet")' 30 | grep -q MOUNTED; do
-  colab sessions 2>&1 | grep -q "$s" || { say "the VM is gone"; exit 1; }; sleep 10
+until T=60 py 'import os; print("MOUNTED" if os.path.isdir("/content/drive/MyDrive/dflash-2b-spoken") else "not yet")' 30 | grep -q MOUNTED; do
+  l=$(colab sessions 2>&1) && echo "$l" | grep -q "No active sessions" && { say "the VM is gone"; exit 1; }; sleep 10
 done
 say "DRIVE MOUNTED"
 [ $gpu = L4 ] && vars="$vars|RUN_LIMIT=14" || vars="$vars|RUN_LIMIT=7"
 VARS="$vars" perl -pe 's/ENV/$ENV{VARS}/' "$here/full_start.py" > "$out/start.py"
-r=$(colab exec -s $s --timeout 120 -f "$out/start.py" 2>&1); echo "$r" | tail -3
-case "$r" in *STARTED*) started=1;; *) exit 1;; esac
+again STARTED colab exec -s $s --timeout 120 -f "$out/start.py" || exit 1
+started=1
 miss=0
 while :; do
   sleep 60
   r=$(py 'import subprocess; print(subprocess.run("cd /content/work; ls SAVED; tail -n 25 ablation.log; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader; free -g | sed -n 2p; df -h /content | tail -1", shell=True, capture_output=True, text=True).stdout)')
   case "$r" in *MiB*) miss=0; echo "$r" > "$out/progress.txt";; *) miss=$((miss + 1)); say "no answer: $(echo "$r" | tail -1 | cut -c1-200)";; esac
   [ $miss -ge 60 ] && { say "lost touch with the VM"; exit 1; }
-  if [ $miss -ge 5 ] && l=$(colab sessions 2>&1) && ! echo "$l" | grep -q "$s"; then say "the VM is gone"; exit 1; fi
+  if [ $miss -ge 5 ] && l=$(colab sessions 2>&1) && echo "$l" | grep -q "No active sessions"; then say "the VM is gone"; exit 1; fi
   case "$r" in SAVED*) break;; esac
 done
 py 'import subprocess; subprocess.run("cd /content/work && tar cf /content/out.tar ablation.log result.json runs/*/log.txt runs/*/args.json runs/*/best; cd /content && split -b 40m out.tar out.part.", shell=True); print("packed")' | tail -1
