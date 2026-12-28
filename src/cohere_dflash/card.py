@@ -10,8 +10,8 @@ from .target import TARGETS
 
 EVAL = Path("outputs/eval")
 ENGINE = Path("docs/engine-results.json")
-FEWER = {"2b": "115.9 and 84.9", "nano": "36.6 and 25.0"}       # ms in batches of 8 with 7 proposals
-UTILISATION = {"2b": "96 to 100% in every row", "nano": "95 to 100%, but 81% with the draft on one Chinese recording"}
+ENERGY = {"2b": "made little difference", "nano": "cost 11% more"}      # in batches of 8
+UTILISATION = {"2b": "96 to 100% in every row", "nano": "95 to 100%, but 87% with the draft on one Chinese recording"}
 PODCAST = """
 A 40-minute Chinese podcast, as a whole command with loading: transcribe.cpp 30.5 s, mlx-audio 29.4 s, tsplash with this
 draft **8.9 s**.
@@ -65,10 +65,13 @@ def spoken_table(draft):
 
 
 def engine_table(rows):
-    out = ["| Recording | Batch | Decoder, plain | Decoder, draft | Total, plain | Total, draft | Total speedup |",
-           "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
-    out += [f"| {rec} | {batch} | {dp:.1f} | {dd:.1f} | {tp:.1f} | **{td:.1f}** | {tp / td:.2f}x |"
-            for rec, batch, dp, dd, tp, td in rows]
+    out = ["| Recording | Batch | Decoder, plain | Decoder, 7 | Decoder, 15 | Total, plain | Total, 7 | Total, 15 | "
+           "Total speedup, 7 |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for rec, batch, *ms in rows:
+        cells = [f"{x:.1f}" for x in ms]
+        best = min((4, 5), key=ms.__getitem__)
+        cells[best] = f"**{cells[best]}**"
+        out.append(f"| {rec} | {batch} | {' | '.join(cells)} | {ms[3] / ms[4]:.2f}x |")
     return "\n".join(out)
 
 
@@ -156,12 +159,12 @@ format (`format_version` {config['format_version']}), such as
 [tsplash](https://github.com/pycxxx/tsplash). The training code and the format are in
 [cohere-transcribe-2.0-dflash](https://github.com/pycxxx/cohere-transcribe-2.0-dflash).
 
-It needs a tsplash newer than commit `6ee66a7`.
+With tsplash 0.1.0 or later (`brew install pycxxx/tap/tsplash`):
 
 ```sh
 hf download {repo} --local-dir target
 hf download pycxxx/{out.name} --local-dir draft
-build/tsplash --model target --draft draft recording.wav
+tsplash --model target --draft draft recording.wav
 ```
 
 | | |
@@ -214,7 +217,8 @@ per token. The target checks every token, so none of this affects the transcript
 
 Total time per recording, and how much faster tsplash is with this draft: 100% faster is half the time. All use 8-bit
 weights: transcribe.cpp `fcdf11ce` with Q8_0, and mlx-audio 0.6.13 with `mlx-community`'s 8-bit conversion, which
-has no batches for this model. Medians, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
+has no batches for this model. The draft proposes 7 tokens at a time, tsplash's default. Medians, on a MacBook Pro with
+an M5 Pro (20 GPU cores) and 64 GB of memory.
 {PODCAST if name == "2b" else ""}
 ## Tokens per verification pass
 
@@ -225,19 +229,20 @@ By source: {by_source}.
 ## What the draft adds
 
 In the [tsplash](https://github.com/pycxxx/tsplash) engine (C++ and Metal, int8 weights)
-with 15 proposals, its default, on a {machine}, macOS 27.0.1,
+with 7 proposals, the default since 0.2.1, and with `--draft-tokens 15`, on a {machine}, macOS 27.0.1,
 2026-12-28. Milliseconds per recording; the total includes the encoder, which a draft does not speed up.
 
 {engine_table(engine)}
 
-Medians of 6 runs; the FLEURS row is the mean over 28 test clips in 14 languages, 2 runs each. The transcripts were
+Medians of 9 runs; the FLEURS row is the mean over 28 test clips in 14 languages, 2 runs each. The transcripts were
 the same with and without the draft in every run.
 
-In batches of 8, `--draft-tokens 7` is slightly faster than 15: {FEWER[name]} ms in total.
+15 is faster for one short recording at a time on an M5. 7 is for long recordings, which are decoded several chunks
+together, and with the kernels for Macs before M5, tried on the same Mac.
 
 ## Memory
 
-On the same Mac; transcribe.cpp (`fcdf11ce`, Q8_0) has no draft and is there for comparison.
+On the same Mac, with 7 proposals; transcribe.cpp (`fcdf11ce`, Q8_0) has no draft and is there for comparison.
 
 {memory_table(results["memory"][name])}
 
@@ -253,8 +258,8 @@ GPU utilisation peaked at {UTILISATION[name]}.
 
 {power_table(results["power"][name])}
 
-The draft adds about 60 MB of GPU memory, 105 MB in a batch of 8. It saved energy one recording at a time, and cost
-more in a batch of 8.
+The draft adds about 60 MB of GPU memory, 100 MB in a batch of 8. It saved energy one recording at a time, and
+{ENERGY[name]} in a batch of 8.
 
 ## Training
 

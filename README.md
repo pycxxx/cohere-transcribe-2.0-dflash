@@ -74,40 +74,42 @@ with 15 proposals, and the decoder's estimated time a token from passes timed in
 
 | Model | Recording | transcribe.cpp | mlx-audio | tsplash | tsplash with a draft | Faster than transcribe.cpp | Faster than mlx-audio |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2B | English, 35.3 s | 380.2 ms | 338.8 ms | 226.6 ms | **126.1 ms** | **202%** | **169%** |
-| 2B | Chinese, 31.1 s | 269.4 ms | 230.2 ms | 159.9 ms | **95.0 ms** | **184%** | **142%** |
-| Nano | English, 35.3 s | 176.5 ms | 161.6 ms | 95.7 ms | **44.3 ms** | **298%** | **265%** |
-| Nano | Chinese, 31.1 s | 125.9 ms | 105.0 ms | 66.8 ms | **33.8 ms** | **272%** | **211%** |
+| 2B | English, 35.3 s | 380.2 ms | 338.8 ms | 228.2 ms | **135.0 ms** | **182%** | **151%** |
+| 2B | Chinese, 31.1 s | 269.4 ms | 230.2 ms | 162.0 ms | **100.8 ms** | **167%** | **128%** |
+| Nano | English, 35.3 s | 176.5 ms | 161.6 ms | 96.1 ms | **50.1 ms** | **252%** | **223%** |
+| Nano | Chinese, 31.1 s | 125.9 ms | 105.0 ms | 67.3 ms | **36.9 ms** | **241%** | **185%** |
 
 Time to transcribe one recording, and how much faster tsplash is with a draft: 100% faster is half the time. All use 8-bit
-weights: transcribe.cpp `fcdf11ce` with Q8_0, and mlx-audio 0.6.13 with `mlx-community`'s 8-bit conversions. Measured on
-a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory;
+weights: transcribe.cpp `fcdf11ce` with Q8_0, and mlx-audio 0.6.13 with `mlx-community`'s 8-bit conversions. The
+drafts propose 7 tokens at a time, tsplash's default. Measured on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB
+of memory;
 [tsplash's benchmarks](https://github.com/pycxxx/tsplash/blob/main/docs/benchmarks.md) have the method and batches of 8.
 
 ### Measured speed
 
-In the `tsplash` engine (int8 weights) with 15 proposals, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory,
-macOS 27.0.1, 2026-12-28.
+In the `tsplash` engine (int8 weights) with 7 proposals, its default since 0.2.1, and with 15, on a MacBook Pro with an M5
+Pro (20 GPU cores) and 64 GB of memory, macOS 27.0.1, 2026-12-28.
 Milliseconds per recording; the total includes the encoder, which a draft does not speed up.
 
-| Model | Recording | Batch | Decoder, plain | Decoder, draft | Total, plain | Total, draft | Total speedup |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2B | English, 35.3 s | 1 | 123.2 | 21.2 | 228.1 | **125.5** | 1.82x |
-| 2B | Chinese, 31.1 s | 1 | 80.2 | 15.9 | 160.6 | **95.0** | 1.69x |
-| 2B | FLEURS, 28 clips | 1 | 65.1 | 14.5 | 112.2 | **61.5** | 1.82x |
-| 2B | English, 35.3 s | 8 | 35.0 | 16.4 | 135.0 | **116.4** | 1.16x |
-| 2B | Chinese, 31.1 s | 8 | 14.9 | 9.8 | 90.7 | **85.4** | 1.06x |
-| Nano | English, 35.3 s | 1 | 67.6 | 14.8 | 97.0 | **44.5** | 2.18x |
-| Nano | Chinese, 31.1 s | 1 | 45.5 | 12.6 | 67.7 | **34.1** | 1.99x |
-| Nano | FLEURS, 28 clips | 1 | 36.5 | 10.8 | 49.3 | **23.4** | 2.11x |
-| Nano | English, 35.3 s | 8 | 19.9 | 11.4 | 45.4 | **37.0** | 1.23x |
-| Nano | Chinese, 31.1 s | 8 | 8.7 | 7.6 | 26.9 | **25.9** | 1.04x |
+| Model | Recording | Batch | Decoder, plain | Decoder, 7 | Decoder, 15 | Total, plain | Total, 7 | Total, 15 | Total speedup, 7 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2B | English, 35.3 s | 1 | 123.1 | 30.0 | 21.4 | 228.2 | 135.0 | **126.2** | 1.69x |
+| 2B | Chinese, 31.1 s | 1 | 82.3 | 21.3 | 16.1 | 162.0 | 100.8 | **95.9** | 1.61x |
+| 2B | FLEURS, 28 clips | 1 | 66.1 | 17.6 | 14.6 | 113.4 | 64.7 | **61.7** | 1.75x |
+| 2B | English, 35.3 s | 8 | 36.1 | 16.0 | 16.4 | 137.4 | **117.4** | 117.6 | 1.17x |
+| 2B | Chinese, 31.1 s | 8 | 15.3 | 9.4 | 10.2 | 99.0 | **93.0** | 94.3 | 1.06x |
+| Nano | English, 35.3 s | 1 | 67.1 | 20.8 | 14.8 | 96.1 | 50.1 | **44.2** | 1.92x |
+| Nano | Chinese, 31.1 s | 1 | 45.9 | 15.7 | 12.7 | 67.3 | 36.9 | **33.8** | 1.82x |
+| Nano | FLEURS, 28 clips | 1 | 36.3 | 12.7 | 10.8 | 49.0 | 25.4 | **23.4** | 1.93x |
+| Nano | English, 35.3 s | 8 | 19.8 | 11.0 | 11.3 | 45.3 | **36.5** | 36.7 | 1.24x |
+| Nano | Chinese, 31.1 s | 8 | 8.6 | 6.7 | 7.6 | 26.7 | **24.8** | 25.7 | 1.08x |
 
-Medians of 6 runs; the FLEURS rows are means over 28 test clips in 14 languages, 2 runs each. The transcripts were the
+Medians of 9 runs; the FLEURS rows are means over 28 test clips in 14 languages, 2 runs each. The transcripts were the
 same with and without the draft in every run. The model cards take these numbers from
 [docs/engine-results.json](docs/engine-results.json).
 
-The version 1 drafts, each at its faster number of proposals, in milliseconds in total:
+The version 1 drafts, each at its faster number of proposals, beside version 2 with 15, in
+an earlier session, in milliseconds in total:
 
 | Model | English | Chinese | FLEURS | English, batch of 8 | Chinese, batch of 8 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -118,18 +120,18 @@ The version 1 drafts, each at its faster number of proposals, in milliseconds in
 
 ### Memory
 
-On the same Mac; transcribe.cpp (`fcdf11ce`, Q8_0) has no draft and is there for comparison.
+On the same Mac, with 7 proposals; transcribe.cpp (`fcdf11ce`, Q8_0) has no draft and is there for comparison.
 
 | Model | Recording | Batch | Engine | Footprint, GB | Metal, GB |
 | --- | --- | ---: | --- | ---: | ---: |
 | 2B | English, 35.3 s | 1 | tsplash | 2.63 | 2.36 |
-| 2B | English, 35.3 s | 1 | tsplash, draft | 2.71 | 2.43 |
+| 2B | English, 35.3 s | 1 | tsplash, draft | 2.70 | 2.43 |
 | 2B | English, 35.3 s | 1 | transcribe.cpp | 0.26 | 2.62 |
 | 2B | Chinese, 31.1 s | 1 | tsplash | 2.63 | 2.36 |
-| 2B | Chinese, 31.1 s | 1 | tsplash, draft | 2.71 | 2.43 |
+| 2B | Chinese, 31.1 s | 1 | tsplash, draft | 2.70 | 2.43 |
 | 2B | Chinese, 31.1 s | 1 | transcribe.cpp | 0.25 | 2.61 |
-| 2B | Chinese, 31.1 s | 8 | tsplash | 2.93 | 2.62 |
-| 2B | Chinese, 31.1 s | 8 | tsplash, draft | 3.06 | 2.73 |
+| 2B | Chinese, 31.1 s | 8 | tsplash | 2.92 | 2.62 |
+| 2B | Chinese, 31.1 s | 8 | tsplash, draft | 3.04 | 2.72 |
 | 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 0.28 | 2.61 |
 | Nano | English, 35.3 s | 1 | tsplash | 0.89 | 0.64 |
 | Nano | English, 35.3 s | 1 | tsplash, draft | 0.97 | 0.70 |
@@ -137,8 +139,8 @@ On the same Mac; transcribe.cpp (`fcdf11ce`, Q8_0) has no draft and is there for
 | Nano | Chinese, 31.1 s | 1 | tsplash | 0.89 | 0.64 |
 | Nano | Chinese, 31.1 s | 1 | tsplash, draft | 0.96 | 0.70 |
 | Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 0.21 | 0.76 |
-| Nano | Chinese, 31.1 s | 8 | tsplash | 1.05 | 0.78 |
-| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 1.17 | 0.88 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 1.06 | 0.78 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 1.17 | 0.87 |
 | Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 0.23 | 0.76 |
 
 **Footprint** is the process's peak memory as macOS counts it, loading included. It leaves out weights used straight
@@ -149,31 +151,31 @@ so do not add them.
 
 **GPU peak** is the highest average power over
 500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 95 to
-100%, but at 81% for Nano with the draft on one Chinese recording.
+100%, but at 87% for Nano with the draft on one Chinese recording.
 
 | Model | Recording | Batch | Engine | GPU peak, W | GPU energy, J |
 | --- | --- | ---: | --- | ---: | ---: |
-| 2B | English, 35.3 s | 1 | tsplash | 30.4 | 6.45 |
-| 2B | English, 35.3 s | 1 | tsplash, draft | 37.4 | 4.80 |
+| 2B | English, 35.3 s | 1 | tsplash | 31.3 | 6.69 |
+| 2B | English, 35.3 s | 1 | tsplash, draft | 37.6 | 4.92 |
 | 2B | English, 35.3 s | 1 | transcribe.cpp | 26.9 | 8.83 |
-| 2B | Chinese, 31.1 s | 1 | tsplash | 32.7 | 5.15 |
-| 2B | Chinese, 31.1 s | 1 | tsplash, draft | 42.7 | 4.12 |
+| 2B | Chinese, 31.1 s | 1 | tsplash | 33.7 | 5.28 |
+| 2B | Chinese, 31.1 s | 1 | tsplash, draft | 42.0 | 4.15 |
 | 2B | Chinese, 31.1 s | 1 | transcribe.cpp | 26.9 | 6.89 |
-| 2B | Chinese, 31.1 s | 8 | tsplash | 50.0 | 4.01 |
-| 2B | Chinese, 31.1 s | 8 | tsplash, draft | 50.5 | 4.19 |
+| 2B | Chinese, 31.1 s | 8 | tsplash | 50.8 | 3.96 |
+| 2B | Chinese, 31.1 s | 8 | tsplash, draft | 50.8 | 3.87 |
 | 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 26.9 | 7.11 |
-| Nano | English, 35.3 s | 1 | tsplash | 22.3 | 2.08 |
-| Nano | English, 35.3 s | 1 | tsplash, draft | 27.9 | 1.23 |
+| Nano | English, 35.3 s | 1 | tsplash | 23.6 | 2.19 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 25.8 | 1.26 |
 | Nano | English, 35.3 s | 1 | transcribe.cpp | 17.1 | 2.88 |
-| Nano | Chinese, 31.1 s | 1 | tsplash | 24.0 | 1.57 |
-| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 24.7 | 1.07 |
+| Nano | Chinese, 31.1 s | 1 | tsplash | 24.4 | 1.59 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 24.0 | 1.02 |
 | Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 18.3 | 2.25 |
-| Nano | Chinese, 31.1 s | 8 | tsplash | 35.2 | 0.90 |
-| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 41.8 | 1.06 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 35.1 | 0.90 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 40.5 | 1.00 |
 | Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 20.1 | 2.32 |
 
-Either draft adds about 60 MB of GPU memory, 105 MB in a batch of 8. A draft saved energy one recording at a time, and
-cost more in a batch of 8.
+Either draft adds about 60 MB of GPU memory, 100 MB in a batch of 8. A draft saved energy one recording at a time; in a
+batch of 8 it made little difference on the 2B and cost 11% more on Nano.
 
 ### Accepted tokens
 

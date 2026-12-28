@@ -1,80 +1,80 @@
 {
   "machine": "MacBook Pro with an Apple M5 Pro (20 GPU cores) and 64 GB of memory",
-  "columns": ["recording", "batch", "decoder_plain_ms", "decoder_draft_ms", "total_plain_ms", "total_draft_ms"],
+  "columns": ["recording", "batch", "decoder_plain_ms", "decoder_draft_7_ms", "decoder_draft_15_ms", "total_plain_ms", "total_draft_7_ms", "total_draft_15_ms"],
   "2b": [
-    ["English, 35.3 s", 1, 123.2, 21.2, 228.1, 125.5],
-    ["Chinese, 31.1 s", 1, 80.2, 15.9, 160.6, 95.0],
-    ["FLEURS, 28 clips", 1, 65.1, 14.5, 112.2, 61.5],
-    ["English, 35.3 s", 8, 35.0, 16.4, 135.0, 116.4],
-    ["Chinese, 31.1 s", 8, 14.9, 9.8, 90.7, 85.4]
+    ["English, 35.3 s", 1, 123.1, 30.0, 21.4, 228.2, 135.0, 126.2],
+    ["Chinese, 31.1 s", 1, 82.3, 21.3, 16.1, 162.0, 100.8, 95.9],
+    ["FLEURS, 28 clips", 1, 66.1, 17.6, 14.6, 113.4, 64.7, 61.7],
+    ["English, 35.3 s", 8, 36.1, 16.0, 16.4, 137.4, 117.4, 117.6],
+    ["Chinese, 31.1 s", 8, 15.3, 9.4, 10.2, 99.0, 93.0, 94.3]
   ],
   "nano": [
-    ["English, 35.3 s", 1, 67.6, 14.8, 97.0, 44.5],
-    ["Chinese, 31.1 s", 1, 45.5, 12.6, 67.7, 34.1],
-    ["FLEURS, 28 clips", 1, 36.5, 10.8, 49.3, 23.4],
-    ["English, 35.3 s", 8, 19.9, 11.4, 45.4, 37.0],
-    ["Chinese, 31.1 s", 8, 8.7, 7.6, 26.9, 25.9]
+    ["English, 35.3 s", 1, 67.1, 20.8, 14.8, 96.1, 50.1, 44.2],
+    ["Chinese, 31.1 s", 1, 45.9, 15.7, 12.7, 67.3, 36.9, 33.8],
+    ["FLEURS, 28 clips", 1, 36.3, 12.7, 10.8, 49.0, 25.4, 23.4],
+    ["English, 35.3 s", 8, 19.8, 11.0, 11.3, 45.3, 36.5, 36.7],
+    ["Chinese, 31.1 s", 8, 8.6, 6.7, 7.6, 26.7, 24.8, 25.7]
   ],
   "versus_columns": ["recording", "batch", "transcribe_cpp_total_ms", "mlx_audio_total_ms", "tsplash_total_ms", "tsplash_draft_total_ms"],
   "versus": {
     "2b": [
-      ["English, 35.3 s", 1, 380.2, 338.8, 226.6, 126.1],
-      ["Chinese, 31.1 s", 1, 269.4, 230.2, 159.9, 95.0],
-      ["Chinese, 31.1 s", 8, 266.0, null, 90.7, 85.4]
+      ["English, 35.3 s", 1, 380.2, 338.8, 228.2, 135.0],
+      ["Chinese, 31.1 s", 1, 269.4, 230.2, 162.0, 100.8],
+      ["Chinese, 31.1 s", 8, 266.0, null, 99.0, 93.0]
     ],
     "nano": [
-      ["English, 35.3 s", 1, 176.5, 161.6, 95.7, 44.3],
-      ["Chinese, 31.1 s", 1, 125.9, 105.0, 66.8, 33.8],
-      ["Chinese, 31.1 s", 8, 120.6, null, 26.9, 25.9]
+      ["English, 35.3 s", 1, 176.5, 161.6, 96.1, 50.1],
+      ["Chinese, 31.1 s", 1, 125.9, 105.0, 67.3, 36.9],
+      ["Chinese, 31.1 s", 8, 120.6, null, 26.7, 24.8]
     ]
   },
   "memory_columns": ["recording", "batch", "engine", "footprint_mb", "metal_mb"],
   "memory": {
     "2b": [
-      ["English, 35.3 s", 1, "tsplash", 2633, 2364],
-      ["English, 35.3 s", 1, "tsplash, draft", 2707, 2427],
+      ["English, 35.3 s", 1, "tsplash", 2629, 2364],
+      ["English, 35.3 s", 1, "tsplash, draft", 2702, 2426],
       ["English, 35.3 s", 1, "transcribe.cpp", 261, 2618],
-      ["Chinese, 31.1 s", 1, "tsplash", 2630, 2364],
-      ["Chinese, 31.1 s", 1, "tsplash, draft", 2708, 2427],
+      ["Chinese, 31.1 s", 1, "tsplash", 2632, 2364],
+      ["Chinese, 31.1 s", 1, "tsplash, draft", 2703, 2426],
       ["Chinese, 31.1 s", 1, "transcribe.cpp", 246, 2608],
-      ["Chinese, 31.1 s", 8, "tsplash", 2926, 2621],
-      ["Chinese, 31.1 s", 8, "tsplash, draft", 3055, 2726],
+      ["Chinese, 31.1 s", 8, "tsplash", 2922, 2621],
+      ["Chinese, 31.1 s", 8, "tsplash, draft", 3043, 2718],
       ["Chinese, 31.1 s", 8, "transcribe.cpp", 279, 2608]
     ],
     "nano": [
-      ["English, 35.3 s", 1, "tsplash", 888, 640],
-      ["English, 35.3 s", 1, "tsplash, draft", 966, 702],
+      ["English, 35.3 s", 1, "tsplash", 892, 640],
+      ["English, 35.3 s", 1, "tsplash, draft", 966, 701],
       ["English, 35.3 s", 1, "transcribe.cpp", 214, 771],
       ["Chinese, 31.1 s", 1, "tsplash", 885, 640],
-      ["Chinese, 31.1 s", 1, "tsplash, draft", 964, 702],
+      ["Chinese, 31.1 s", 1, "tsplash, draft", 963, 701],
       ["Chinese, 31.1 s", 1, "transcribe.cpp", 213, 762],
-      ["Chinese, 31.1 s", 8, "tsplash", 1052, 776],
-      ["Chinese, 31.1 s", 8, "tsplash, draft", 1173, 880],
+      ["Chinese, 31.1 s", 8, "tsplash", 1058, 776],
+      ["Chinese, 31.1 s", 8, "tsplash, draft", 1169, 872],
       ["Chinese, 31.1 s", 8, "transcribe.cpp", 231, 762]
     ]
   },
   "power_columns": ["recording", "batch", "engine", "gpu_peak_w", "gpu_j_per_recording"],
   "power": {
     "2b": [
-      ["English, 35.3 s", 1, "tsplash", 30.4, 6.45],
-      ["English, 35.3 s", 1, "tsplash, draft", 37.4, 4.8],
+      ["English, 35.3 s", 1, "tsplash", 31.3, 6.69],
+      ["English, 35.3 s", 1, "tsplash, draft", 37.6, 4.92],
       ["English, 35.3 s", 1, "transcribe.cpp", 26.9, 8.83],
-      ["Chinese, 31.1 s", 1, "tsplash", 32.7, 5.15],
-      ["Chinese, 31.1 s", 1, "tsplash, draft", 42.7, 4.12],
+      ["Chinese, 31.1 s", 1, "tsplash", 33.7, 5.28],
+      ["Chinese, 31.1 s", 1, "tsplash, draft", 42.0, 4.15],
       ["Chinese, 31.1 s", 1, "transcribe.cpp", 26.9, 6.89],
-      ["Chinese, 31.1 s", 8, "tsplash", 50.0, 4.01],
-      ["Chinese, 31.1 s", 8, "tsplash, draft", 50.5, 4.19],
+      ["Chinese, 31.1 s", 8, "tsplash", 50.8, 3.96],
+      ["Chinese, 31.1 s", 8, "tsplash, draft", 50.8, 3.87],
       ["Chinese, 31.1 s", 8, "transcribe.cpp", 26.9, 7.11]
     ],
     "nano": [
-      ["English, 35.3 s", 1, "tsplash", 22.3, 2.08],
-      ["English, 35.3 s", 1, "tsplash, draft", 27.9, 1.23],
+      ["English, 35.3 s", 1, "tsplash", 23.6, 2.19],
+      ["English, 35.3 s", 1, "tsplash, draft", 25.8, 1.26],
       ["English, 35.3 s", 1, "transcribe.cpp", 17.1, 2.88],
-      ["Chinese, 31.1 s", 1, "tsplash", 24.0, 1.57],
-      ["Chinese, 31.1 s", 1, "tsplash, draft", 24.7, 1.07],
+      ["Chinese, 31.1 s", 1, "tsplash", 24.4, 1.59],
+      ["Chinese, 31.1 s", 1, "tsplash, draft", 24.0, 1.02],
       ["Chinese, 31.1 s", 1, "transcribe.cpp", 18.3, 2.25],
-      ["Chinese, 31.1 s", 8, "tsplash", 35.2, 0.9],
-      ["Chinese, 31.1 s", 8, "tsplash, draft", 41.8, 1.06],
+      ["Chinese, 31.1 s", 8, "tsplash", 35.1, 0.9],
+      ["Chinese, 31.1 s", 8, "tsplash, draft", 40.5, 1.0],
       ["Chinese, 31.1 s", 8, "transcribe.cpp", 20.1, 2.32]
     ]
   }
