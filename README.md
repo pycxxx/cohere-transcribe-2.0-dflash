@@ -309,3 +309,8 @@ uv run ruff check src tests
 draft's passes, the file format, the decoding loop, the data split, and every exported `parity.safetensors`.
 
 Weights, datasets and checkpoints stay out of git.
+
+## License
+
+The code is Apache-2.0, in [LICENSE](LICENSE). The published drafts are Apache-2.0 too, as the models they start from. The
+training audio keeps its own licenses, listed under [Data](#data).
