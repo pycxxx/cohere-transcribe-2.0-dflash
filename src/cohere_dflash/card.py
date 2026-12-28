@@ -1,4 +1,4 @@
-"""Write the 2B draft's model card from its evaluation files: `python -m cohere_dflash.card 2b OUT_DIR`."""
+"""Write a draft's model card from its evaluation files: `python -m cohere_dflash.card {2b,nano} OUT_DIR`."""
 
 import json
 import sys
@@ -10,7 +10,21 @@ from .target import TARGETS
 
 EVAL = Path("outputs/eval")
 ENGINE = Path("docs/engine-results.json")
-PREVIOUS = "23164f194c7d"      # on Hugging Face, the last in format version 1
+PREVIOUS = {"2b": "23164f194c7d", "nano": "5fab20c862bb"}      # on Hugging Face, the last in format version 1
+OLD_TRAINING = {
+    "2b": "trained on the same audio for as many steps",
+    "nano": "trained on 195 hours\nof read speech for 20,000 steps, so both the data and the design changed",
+}
+VERSUS_PREVIOUS = {
+    "2b": """Against the previous draft, each at its faster number of proposals: one recording at a time this one takes 125.5, 95.0
+and 61.5 ms in total, that one 127.2, 97.6 and 62.4 ms. In batches of 8 the previous one was about 1% faster (114.9 and
+84.2 ms). The encoder takes most of the total, so accepting more tokens changes it little.""",
+    "nano": """Against the previous draft, each at its faster number of proposals: one recording at a time this one takes 44.5, 34.1
+and 23.4 ms in total, that one 56.0, 37.9 and 27.2 ms. In batches of 8 this one takes 37.0 and 25.9 ms, that one 39.8
+and 25.5 ms. There `--draft-tokens 7` is slightly faster than 15: 36.6 and 25.0 ms.""",
+}
+UTILISATION = {"2b": "96 to 100% in every row", "nano": "95 to 100%, but at 81% with the draft on one Chinese recording"}
+COUNT = {4: "four", 5: "five"}
 NAMES = {"2b": "Cohere Transcribe 2", "nano": "Cohere Transcribe 2 Nano"}
 SOURCES = {
     "fleurs": ("FLEURS", "google/fleurs", "CC-BY-4.0"),
@@ -113,7 +127,7 @@ def card(name, out):
 Read speech is from the datasets' official test splits. Spontaneous speech is from recordings (YouTube, People's Speech)
 or speakers (VoxPopuli) kept out of training; YODAS does not name channels, so a speaker can be in both.
 {left_out} clips whose text also occurs in training are left out. A value of 1 means no gain. "Previous draft" is the one
-published here before, in format version 1, trained on the same audio for as many steps.
+published here before, in format version 1, {OLD_TRAINING[name]}.
 
 {spoken_table(draft, read(EVAL / f"{name}-previous-test.json"))}
 
@@ -124,6 +138,12 @@ rough. With 7 proposals the mean over everything is {ratio(fewer):.2f} rather th
                        "datasets:", *(f"- {SOURCES[s][1]}" for s in used), "tags:", "- speculative-decoding", "- dflash",
                        "- automatic-speech-recognition", "---"])
     size = (out / "model.safetensors").stat().st_size
+    fused = COUNT[len(config["context_layers"])]
+    tested = "Both were tested on a small sample (56 hours, 2,500 steps each)"
+    why = "More is slower here: the target has only 8"
+    if name == "nano":
+        tested = "Both were tested with the 2B only, on a small sample (56 hours, 2,500 steps each)"
+        why = "Chosen on the 2B, where more was slower; Nano has only 4"
     return f"""{front}
 # {out.name}
 
@@ -144,7 +164,7 @@ format (`format_version` {config['format_version']}), such as
 [cohere-transcribe-2.0-dflash](https://github.com/pycxxx/cohere-transcribe-2.0-dflash).
 
 **The format changed from version 1 to 2 on 2026-12-28.** tsplash up to commit `6ee66a7` reads only the draft
-published here before, at revision `{PREVIOUS}`; later ones read only this one.
+published here before, at revision `{PREVIOUS[name]}`; later ones read only this one.
 
 ```sh
 hf download {repo} --local-dir target
@@ -165,15 +185,15 @@ build/tsplash --model target --draft draft recording.wav
 [DFlash](https://arxiv.org/abs/2602.06036) drafts a whole block of tokens in one pass, and
 [DFlash 2](https://inco.ai/blog/dflash2/) adds a selector that picks a coherent path through each position's candidates,
 and small convolutions. This draft follows DFlash 2: a masked block whose positions see each other, the draft's own K/V
-from five target layers' hidden states, two-tap dynamic convolutions around every sublayer, and a selector over 16
+from {fused} target layers' hidden states, two-tap dynamic convolutions around every sublayer, and a selector over 16
 candidates with rank {config['selector']['rank']}. It is an independent implementation. What differs:
 
 | | DFlash 2 | This draft | Why |
 | --- | --- | --- | --- |
 | Audio | None; made for language models | Cross-attention to the encoder | The target's decoder never holds the audio |
-| Draft layers | 5 in most published drafts | {layers} | More is slower here: the target has only 8 |
+| Draft layers | 5 in most published drafts | {layers} | {why} |
 
-Both were tested on a small sample (56 hours, 2,500 steps each), in tokens per verification pass:
+{tested}, in tokens per verification pass:
 
 | Design | Read | Spontaneous |
 | --- | ---: | ---: |
@@ -181,8 +201,8 @@ Both were tested on a small sample (56 hours, 2,500 steps each), in tokens per v
 | DFlash 2, 5 layers | 1.75 | 1.59 |
 | DFlash with cross-attention, 5 layers | 5.27 | 4.42 |
 | DFlash 2 with cross-attention, 5 layers | 7.00 | 5.44 |
-| **DFlash 2 with cross-attention, 2 layers (this one)** | 5.99 | 4.54 |
-| The draft published here before | 4.63 | 3.49 |
+| **DFlash 2 with cross-attention, 2 layers (this design)** | 5.99 | 4.54 |
+| The design published here before | 4.63 | 3.49 |
 
 Five layers have more tokens accepted, but each pass costs more: timed in MLX on an M5 Pro, two layers came out faster
 per token. The target checks every token, so none of this affects the transcript.
@@ -211,9 +231,7 @@ with 15 proposals, its default, on a {machine}, macOS 27.0.1,
 Medians of 6 runs; the FLEURS row is the mean over 28 test clips in 14 languages, 2 runs each. The transcripts were
 the same with and without the draft in every run.
 
-Against the previous draft, each at its faster number of proposals: one recording at a time this one takes 125.5, 95.0
-and 61.5 ms in total, that one 127.2, 97.6 and 62.4 ms. In batches of 8 the previous one was about 1% faster (114.9 and
-84.2 ms). The encoder takes most of the total, so accepting more tokens changes it little.
+{VERSUS_PREVIOUS[name]}
 
 ## Memory
 
@@ -228,8 +246,8 @@ so do not add them.
 ## GPU power
 
 **GPU peak** is the highest average power over
-500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 96 to
-100% in every row.
+500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's.
+GPU utilisation peaked at {UTILISATION[name]}.
 
 {power_table(results["power"][name])}
 

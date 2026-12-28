@@ -11,10 +11,11 @@ Trains speculative decoding drafts for Cohere Transcribe 2: DFlash 2 with cross-
 
 The trained drafts are on Hugging Face:
 
-- [pycxxx/cohere-transcribe-2.0-dflash](https://huggingface.co/pycxxx/cohere-transcribe-2.0-dflash), for the 2B, in format version 2
-- [pycxxx/cohere-transcribe-2.0-nano-dflash](https://huggingface.co/pycxxx/cohere-transcribe-2.0-nano-dflash), for Nano, still in
-  version 1: an older design, made with this repository at commit `e64ac06` and read by
-  [tsplash](https://github.com/pycxxx/tsplash) up to `6ee66a7`
+- [pycxxx/cohere-transcribe-2.0-dflash](https://huggingface.co/pycxxx/cohere-transcribe-2.0-dflash), for the 2B
+- [pycxxx/cohere-transcribe-2.0-nano-dflash](https://huggingface.co/pycxxx/cohere-transcribe-2.0-nano-dflash), for Nano
+
+Both are in format version 2. Version 1, an older design, was made with this repository at commit `e64ac06` and is read
+by [tsplash](https://github.com/pycxxx/tsplash) up to `6ee66a7`.
 
 The weights are not in git; the commands below recreate them.
 
@@ -38,7 +39,7 @@ The revisions are pinned in `src/cohere_dflash/target.py`.
 
 Two decoder layers like the target's own, started from the target's weights. The draft takes the last token and a row of
 mask tokens, and fills them all in one pass in which they see each other. It reads what was said so far from the outputs
-of five of the target's layers, and the audio through the target's cached cross-attention K/V. A small convolution
+of several of the target's layers, and the audio through the target's cached cross-attention K/V. A small convolution
 around each sublayer and a selector keep neighbouring tokens consistent.
 
 [docs/draft-format.md](docs/draft-format.md) defines the file format and the decoding loop.
@@ -53,7 +54,7 @@ of DFlash 2 with two differences:
 | | DFlash 2 | These drafts | Why |
 | --- | --- | --- | --- |
 | Audio | None; made for language models | Cross-attention to the encoder's output | The target's decoder never holds the audio |
-| Draft layers | 5 in most published drafts | 2 | More is slower here: the target has only 8 |
+| Draft layers | 5 in most published drafts | 2 | More is slower here: the 2B has only 8, Nano 4 |
 
 Compared on a small sample for the 2B (56 hours, 2,500 steps each; `colab/ablation.py`), in tokens per verification pass
 with 15 proposals, and the decoder's estimated time a token from passes timed in MLX on an M5 Pro:
@@ -72,25 +73,24 @@ with 15 proposals, and the decoder's estimated time a token from passes timed in
 ### Compared with transcribe.cpp
 
 One recording at a time, tsplash with a draft is **189 to 206% faster than transcribe.cpp** on the 2B and
-**225 to 233% faster** on Nano; without a draft, 68 to 71% and 83 to 88%.
-Nano's rows with a draft, here and below, are its version 1 draft in tsplash `6ee66a7`.
+**274 to 304% faster** on Nano; without a draft, 68 to 71% and 86 to 89%.
 
 | Model | Recording | Batch | tsplash | tsplash with a draft |
 | --- | --- | ---: | ---: | ---: |
 | 2B | English, 35.3 s | 1 | 68% (1.7x) | **206% (3.1x)** |
 | 2B | Chinese, 31.1 s | 1 | 71% (1.7x) | **189% (2.9x)** |
 | 2B | Chinese, 31.1 s | 8 | 193% (2.9x) | **211% (3.1x)** |
-| Nano | English, 35.3 s | 1 | 83% (1.8x) | **225% (3.2x)** |
-| Nano | Chinese, 31.1 s | 1 | 88% (1.9x) | **233% (3.3x)** |
-| Nano | Chinese, 31.1 s | 8 | 353% (4.5x) | **373% (4.7x)** |
+| Nano | English, 35.3 s | 1 | 86% (1.9x) | **304% (4.0x)** |
+| Nano | Chinese, 31.1 s | 1 | 89% (1.9x) | **274% (3.7x)** |
+| Nano | Chinese, 31.1 s | 8 | 348% (4.5x) | **366% (4.7x)** |
 
 Faster means speed: 100% faster is half the time. Total time to transcribe a recording against transcribe.cpp
 `fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
 
 ### Measured speed
 
-In the `tsplash` engine (int8 weights) with 15 proposals for the 2B and 7 for Nano, on a MacBook Pro with an M5 Pro
-(20 GPU cores) and 64 GB of memory, macOS 27.0.1, 2026-12-28 (2B) and 2026-12-26 (Nano).
+In the `tsplash` engine (int8 weights) with 15 proposals, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory,
+macOS 27.0.1, 2026-12-28.
 Milliseconds per recording; the total includes the encoder, which a draft does not speed up.
 
 | Model | Recording | Batch | Decoder, plain | Decoder, draft | Total, plain | Total, draft | Total speedup |
@@ -100,16 +100,24 @@ Milliseconds per recording; the total includes the encoder, which a draft does n
 | 2B | FLEURS, 28 clips | 1 | 65.1 | 14.5 | 112.2 | **61.5** | 1.82x |
 | 2B | English, 35.3 s | 8 | 35.0 | 16.4 | 135.0 | **116.4** | 1.16x |
 | 2B | Chinese, 31.1 s | 8 | 14.9 | 9.8 | 90.7 | **85.4** | 1.06x |
-| Nano | English, 35.3 s | 1 | 68.7 | 26.4 | 98.3 | **55.4** | 1.77x |
-| Nano | Chinese, 31.1 s | 1 | 45.3 | 16.5 | 66.8 | **38.3** | 1.74x |
-| Nano | FLEURS, 28 clips | 1 | 35.4 | 13.7 | 48.3 | **26.3** | 1.84x |
-| Nano | English, 35.3 s | 8 | 20.1 | 14.2 | 45.8 | **39.9** | 1.15x |
-| Nano | Chinese, 31.1 s | 8 | 8.5 | 7.3 | 26.6 | **25.5** | 1.04x |
+| Nano | English, 35.3 s | 1 | 67.6 | 14.8 | 97.0 | **44.5** | 2.18x |
+| Nano | Chinese, 31.1 s | 1 | 45.5 | 12.6 | 67.7 | **34.1** | 1.99x |
+| Nano | FLEURS, 28 clips | 1 | 36.5 | 10.8 | 49.3 | **23.4** | 2.11x |
+| Nano | English, 35.3 s | 8 | 19.9 | 11.4 | 45.4 | **37.0** | 1.23x |
+| Nano | Chinese, 31.1 s | 8 | 8.7 | 7.6 | 26.9 | **25.9** | 1.04x |
 
 Medians of 6 runs; the FLEURS rows are means over 28 test clips in 14 languages, 2 runs each. The transcripts were the
-same with and without the draft in every run. The 2B's version 1 draft took 127.2, 97.6 and 62.4 ms in total one
-recording at a time; in batches of 8 it was about 1% faster than this one (114.9 and 84.2 ms). The model card takes
-these numbers from [docs/engine-results.json](docs/engine-results.json).
+same with and without the draft in every run. The model cards take these numbers from
+[docs/engine-results.json](docs/engine-results.json).
+
+The version 1 drafts, each at its faster number of proposals, in milliseconds in total:
+
+| Model | English | Chinese | FLEURS | English, batch of 8 | Chinese, batch of 8 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2B, version 1 | 127.2 | 97.6 | 62.4 | 114.9 | 84.2 |
+| 2B, version 2 | 125.5 | 95.0 | 61.5 | 116.4 | 85.4 |
+| Nano, version 1 | 56.0 | 37.9 | 27.2 | 39.8 | 25.5 |
+| Nano, version 2 | 44.5 | 34.1 | 23.4 | 37.0 | 25.9 |
 
 ### Memory
 
@@ -127,14 +135,14 @@ On the same Mac; transcribe.cpp (`fcdf11ce`, Q8_0) has no draft and is there for
 | 2B | Chinese, 31.1 s | 8 | tsplash, draft | 3.06 | 2.73 |
 | 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 0.28 | 2.61 |
 | Nano | English, 35.3 s | 1 | tsplash | 0.89 | 0.64 |
-| Nano | English, 35.3 s | 1 | tsplash, draft | 0.93 | 0.68 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 0.97 | 0.70 |
 | Nano | English, 35.3 s | 1 | transcribe.cpp | 0.21 | 0.77 |
 | Nano | Chinese, 31.1 s | 1 | tsplash | 0.89 | 0.64 |
-| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 0.94 | 0.68 |
-| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 0.22 | 0.76 |
-| Nano | Chinese, 31.1 s | 8 | tsplash | 1.06 | 0.78 |
-| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 1.09 | 0.82 |
-| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 0.27 | 0.76 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 0.96 | 0.70 |
+| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 0.21 | 0.76 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 1.05 | 0.78 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 1.17 | 0.88 |
+| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 0.23 | 0.76 |
 
 **Footprint** is the process's peak memory as macOS counts it, loading included. It leaves out weights used straight
 from a mapped file, as transcribe.cpp does; **Metal**, the peak of all GPU buffers, includes them. The two overlap,
@@ -142,9 +150,9 @@ so do not add them.
 
 ### GPU power
 
-**Nano's rows were measured before the encoder moved from BF16 to int8.** **GPU peak** is the highest average power over
-500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 96 to
-100% in every row.
+**GPU peak** is the highest average power over
+500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 95 to
+100%, but at 81% for Nano with the draft on one Chinese recording.
 
 | Model | Recording | Batch | Engine | GPU peak, W | GPU energy, J |
 | --- | --- | ---: | --- | ---: | ---: |
@@ -157,42 +165,42 @@ so do not add them.
 | 2B | Chinese, 31.1 s | 8 | tsplash | 50.0 | 4.01 |
 | 2B | Chinese, 31.1 s | 8 | tsplash, draft | 50.5 | 4.19 |
 | 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 26.9 | 7.11 |
-| Nano | English, 35.3 s | 1 | tsplash | 22.1 | 2.15 |
-| Nano | English, 35.3 s | 1 | tsplash, draft | 23.2 | 1.34 |
-| Nano | English, 35.3 s | 1 | transcribe.cpp | 18.1 | 3.09 |
-| Nano | Chinese, 31.1 s | 1 | tsplash | 23.4 | 1.56 |
-| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 27.9 | 1.02 |
-| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 20.3 | 2.38 |
-| Nano | Chinese, 31.1 s | 8 | tsplash | 33.1 | 0.86 |
-| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 38.8 | 0.98 |
-| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 21.9 | 2.47 |
+| Nano | English, 35.3 s | 1 | tsplash | 22.3 | 2.08 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 27.9 | 1.23 |
+| Nano | English, 35.3 s | 1 | transcribe.cpp | 17.1 | 2.88 |
+| Nano | Chinese, 31.1 s | 1 | tsplash | 24.0 | 1.57 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 24.7 | 1.07 |
+| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 18.3 | 2.25 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 35.2 | 0.90 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 41.8 | 1.06 |
+| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 20.1 | 2.32 |
 
-The 2B's draft adds about 60 MB of GPU memory (105 MB in a batch of 8) and Nano's 40. A draft saved energy
-one recording at a time, and cost slightly more in a batch of 8.
+Either draft adds about 60 MB of GPU memory, 105 MB in a batch of 8. A draft saved energy one recording at a time, and
+cost more in a batch of 8.
 
 ### Accepted tokens
 
 Tokens per verification pass on held-out audio (up to 15 proposals, both modes together; 1 means no gain):
 
-| | 2B, read | 2B, spontaneous | Nano, read |
-| --- | ---: | ---: | ---: |
-| ar | 11.87 | 5.54 | 9.32 |
-| de | 10.89 | 11.57 | 6.36 |
-| el | 9.24 | 9.96 | 5.83 |
-| en | 8.94 | 11.71 | 4.84 |
-| es | 10.88 | 11.85 | 7.07 |
-| fr | 10.52 | 11.49 | 6.23 |
-| it | 10.12 | 10.81 | 6.26 |
-| ja | 9.74 | 9.67 | 5.60 |
-| ko | 10.04 | 9.47 | 6.04 |
-| nl | 9.56 | 11.99 | 5.80 |
-| pl | 10.52 | 10.70 | 6.45 |
-| pt | 9.17 | 9.80 | 5.90 |
-| vi | 8.31 | 9.58 | 5.35 |
-| zh | 9.30 | 10.02 | 4.38 |
-| **All** | **9.96** | **10.71** | **6.04** |
-| The 2B's version 1 draft, trained on the same audio | 8.42 | 8.95 | |
-| CTC baseline, all | 1.00 | | 1.00 |
+| | 2B, read | 2B, spontaneous | Nano, read | Nano, spontaneous |
+| --- | ---: | ---: | ---: | ---: |
+| ar | 11.87 | 5.54 | 11.17 | 4.62 |
+| de | 10.89 | 11.57 | 9.89 | 10.61 |
+| el | 9.24 | 9.96 | 8.87 | 9.42 |
+| en | 8.94 | 11.71 | 8.70 | 10.90 |
+| es | 10.88 | 11.85 | 10.89 | 10.97 |
+| fr | 10.52 | 11.49 | 9.86 | 10.46 |
+| it | 10.12 | 10.81 | 9.80 | 10.18 |
+| ja | 9.74 | 9.67 | 8.20 | 8.69 |
+| ko | 10.04 | 9.47 | 9.23 | 8.42 |
+| nl | 9.56 | 11.99 | 8.91 | 11.14 |
+| pl | 10.52 | 10.70 | 9.55 | 7.74 |
+| pt | 9.17 | 9.80 | 9.11 | 8.95 |
+| vi | 8.31 | 9.58 | 7.59 | 8.24 |
+| zh | 9.30 | 10.02 | 7.92 | 8.39 |
+| **All** | **9.96** | **10.71** | **9.28** | **9.37** |
+| The version 1 drafts | 8.42 | 8.95 | 6.02 | 4.28 |
+| CTC baseline, all | 1.00 | | 1.00 | |
 
 Read speech is from official test splits, spontaneous speech from recordings (YODAS, People's Speech) or speakers
 (VoxPopuli) kept out of training. YODAS does not name channels, so a speaker can be in both. Arabic, Greek, Korean,
@@ -200,21 +208,20 @@ Vietnamese and Chinese have fewer than ten spontaneous recordings each, so those
 The CTC baseline is the target's own word timestamp head as the proposer: its best path is not a usable transcript, so
 it gains nothing.
 
-With 7 proposals the 2B's mean over everything is 6.75 rather than 10.53. Positions of a block see each other, so fewer
+With 7 proposals the mean over everything is 6.75 rather than 10.53 for the 2B, and 6.37 rather than 9.35 for Nano. Positions of a block see each other, so fewer
 proposals are another pass, not a part of the longer one.
 
-Speculative output equaled one-token greedy decoding on every test transcript tried in FP32 (438 for the 2B, 168 for
-Nano). In BF16 a rounding tie can differ.
+Speculative output equaled one-token greedy decoding on every test transcript tried in FP32 (438 for each target). In BF16 a rounding tie can differ.
 
-The 2B's draft was trained on 1,621 hours, most of it spontaneous, for 100,000 steps; Nano's on 195 hours of read speech
-for 20,000. Nano is untested on spontaneous speech, where a 2B draft trained on read speech alone did
-much worse (4.67 against 8.95 in the first design).
+The drafts were trained on about 1,620 hours each, most of it spontaneous, for 100,000 steps. The 2B's version 1 draft
+had the same audio and steps; Nano's had only 195 hours of read speech and 20,000 steps, so its gain comes from the data
+as well as the design.
 
 | | 2B | Nano |
 | --- | ---: | ---: |
 | Draft layers, and the target layers they start from (0-based) | 2: 3, 7 | 2: 1, 3 |
-| Target layers whose outputs are the context | 1, 2, 3, 4, 5 | None (version 1) |
-| Parameters | 44.9 M | 35.8 M |
+| Target layers whose outputs are the context | 1, 2, 3, 4, 5 | 0, 1, 2, 3 |
+| Parameters | 44.9 M | 43.8 M |
 
 ## Reproduce
 
@@ -237,18 +244,19 @@ uv run python -m cohere_dflash.cost nano test outputs/runs/nano/best      # esti
 uv run python -m cohere_dflash.export checkpoint nano outputs/runs/nano/best outputs/cohere-transcribe-2.0-nano-dflash
 ```
 
-These make a version 2 draft for Nano, which has not been trained yet. For the published one, use commit `e64ac06`.
+These train on read speech alone, on the Mac. The published drafts had more data:
 
-### The 2B's draft, on Colab
+### The published drafts, on Colab
 
-`colab/full.py` collected the audio, labelled it and trained the version 1 draft on one A100, in about four hours. It
-keeps everything finished in `dflash-2b-spoken` on Google Drive (about 80 GB). `colab/full_drive.sh` then trained the
-published version 2 draft from those features on one L4: 100,000 steps in about five hours. Both go on from the last
-checkpoint on a new VM, and release the VM at the end, on an error or when it stalls.
+`colab/full.py` collects the audio, labels it, trains and evaluates, all on one GPU. Nano's draft took 3.5 hours on an A100
+and 35 compute units. It keeps everything finished in `dflash-<target>-spoken` on Google Drive (about 80 GB). The 2B's
+draft was trained by `colab/ablation.py` from features collected earlier: 100,000 steps in about five hours on an L4.
+Both go on from the last checkpoint on a new VM, and release the VM at the end, on an error or when it stalls.
 
 ```sh
 python3 colab/notebook.py full dflash-full.ipynb        # upload to Colab, choose a GPU, run all, allow Drive
-# from the Mac, with the colab CLI:
+# or from the Mac, with the colab CLI: Nano, then the 2B from the features on Drive
+SCRIPT=full bash colab/full_drive.sh run 'RUN_TARGET=nano|RUN_STEPS=100000|RUN_HOLD=30'
 bash colab/full_drive.sh run 'RUN_STEPS=100000|RUN_VARIANTS=F-0|RUN_OUT=dflash2-enc|RUN_SHARE=1|RUN_FROM_DISK=1'
 uv run python -m cohere_dflash.export checkpoint 2b run/best outputs/cohere-transcribe-2.0-dflash       # on the Mac
 uv run python -m cohere_dflash.evaluate 2b test run/best --json outputs/eval/2b-dflash-test.json
@@ -257,14 +265,14 @@ uv run python -m cohere_dflash.card 2b outputs/cohere-transcribe-2.0-dflash
 ```
 
 The parts also run alone on an NVIDIA GPU: `cohere_dflash.spoken`, `cohere_dflash.cuda.label`, `cohere_dflash.cuda.train`
-and `cohere_dflash.cuda.evaluate`. For the card, `outputs/eval/2b-data.json` holds the hours by source and language.
+and `cohere_dflash.cuda.evaluate`. For the card, `outputs/eval/<target>-data.json` holds the hours by source and language.
 
 ### Notes
 
 Use `2b` for the other target. Features take about 9 GB per target; delete one target's
 `data/features/<target>/train` before labelling the other if disk is short.
 
-- `outputs/eval/2b-run.json` holds `{"note": "..."}`, a sentence on the training run for the model card.
+- `outputs/eval/<target>-run.json` holds `{"note": "..."}`, a sentence on the training run for the model card.
 - Every step resumes: finished packs are skipped, and training continues from `outputs/runs/<run>/last`.
 - macOS sleeps during long jobs. Prefix them with `caffeinate -is`.
 - `GPU_QUIET_FILE=<path>` makes every GPU job pause while that file exists, so another process can take timings.
@@ -277,20 +285,20 @@ Use `2b` for the other target. Features take about 9 GB per target; delete one t
 | [Multilingual LibriSpeech](https://huggingface.co/datasets/facebook/multilingual_librispeech) | CC-BY-4.0 | de es fr it nl pl pt | training, test |
 | [Common Voice 22](https://huggingface.co/datasets/fsicoli/common_voice_22_0) (mirror) | CC0-1.0 | ar el en ja vi zh; ko for test only | training, test |
 | [Zeroth-Korean](https://huggingface.co/datasets/kresnik/zeroth_korean) | CC-BY-4.0 | ko | training |
-| [YODAS](https://huggingface.co/datasets/espnet/yodas) | CC-BY-4.0; the videos CC-BY-3.0 | all 14 | 2B: training, development, test |
-| [VoxPopuli](https://huggingface.co/datasets/facebook/voxpopuli) | CC0-1.0 | de en es fr it nl pl | 2B: training, development, test |
-| [People's Speech](https://huggingface.co/datasets/MLCommons/peoples_speech), `clean` and `dirty` | CC-BY | en | 2B: training, development, test |
+| [YODAS](https://huggingface.co/datasets/espnet/yodas) | CC-BY-4.0; the videos CC-BY-3.0 | all 14 | training, development, test |
+| [VoxPopuli](https://huggingface.co/datasets/facebook/voxpopuli) | CC0-1.0 | de en es fr it nl pl | training, development, test |
+| [People's Speech](https://huggingface.co/datasets/MLCommons/peoples_speech), `clean` and `dirty` | CC-BY | en | training, development, test |
 
 The labels are the target's own greedy transcripts, verbatim and clean; the datasets' transcripts are not used.
 The read training, development and test audio come from the datasets' own separate splits. Common Voice's unvalidated clips
 (`other`), used for Greek and Vietnamese, are also filtered by speaker against its development and test splits.
-The 2B's draft also trained on more of Common Voice (`other` for Chinese and Arabic), filtered the same way.
+The published drafts also trained on more of Common Voice (`other` for Chinese and Arabic), filtered the same way.
 
 Spontaneous recordings (speakers, for VoxPopuli) are divided at random between training, development and test. Short
 pieces are joined to 20 to 35 s. Many YODAS videos hold music or another language than their label, so its clips are
 kept only if the target's transcript is in the right language, dense enough and not repetitive (`clean.py`).
 
-Test clips whose text also occurs in training are left out: 99 for the 2B; 33 for Nano, by whole sentences only.
+Test clips whose text also occurs in training are left out: 99 for the 2B and 93 for Nano.
 
 ## Test
 
