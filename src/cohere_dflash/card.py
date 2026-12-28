@@ -10,20 +10,8 @@ from .target import TARGETS
 
 EVAL = Path("outputs/eval")
 ENGINE = Path("docs/engine-results.json")
-PREVIOUS = {"2b": "23164f194c7d", "nano": "5fab20c862bb"}      # on Hugging Face, the last in format version 1
-OLD_TRAINING = {
-    "2b": "trained on the same audio for as many steps",
-    "nano": "trained on 195 hours\nof read speech for 20,000 steps, so both the data and the design changed",
-}
-VERSUS_PREVIOUS = {
-    "2b": """Against the previous draft, each at its faster number of proposals: one recording at a time this one takes 125.5, 95.0
-and 61.5 ms in total, that one 127.2, 97.6 and 62.4 ms. In batches of 8 the previous one was about 1% faster (114.9 and
-84.2 ms). The encoder takes most of the total, so accepting more tokens changes it little.""",
-    "nano": """Against the previous draft, each at its faster number of proposals: one recording at a time this one takes 44.5, 34.1
-and 23.4 ms in total, that one 56.0, 37.9 and 27.2 ms. In batches of 8 this one takes 37.0 and 25.9 ms, that one 39.8
-and 25.5 ms. There `--draft-tokens 7` is slightly faster than 15: 36.6 and 25.0 ms.""",
-}
-UTILISATION = {"2b": "96 to 100% in every row", "nano": "95 to 100%, but at 81% with the draft on one Chinese recording"}
+FEWER = {"2b": "115.9 and 84.9", "nano": "36.6 and 25.0"}       # ms in batches of 8 with 7 proposals
+UTILISATION = {"2b": "96 to 100% in every row", "nano": "95 to 100%, but 81% with the draft on one Chinese recording"}
 COUNT = {4: "four", 5: "five"}
 NAMES = {"2b": "Cohere Transcribe 2", "nano": "Cohere Transcribe 2 Nano"}
 SOURCES = {
@@ -60,16 +48,15 @@ def data_used(name):
     return *({tuple(k.split("/")): v for k, v in d[s].items()} for s in ("train", "test")), d["left_out"]
 
 
-def spoken_table(draft, previous):
-    """Read and spontaneous speech, against the draft published before."""
-    def part(t, spoken):
-        return {k: v for k, v in t.items() if k[0].startswith(SPOKEN) == spoken}
+def spoken_table(draft):
+    """Read and spontaneous speech by language."""
+    def part(spoken):
+        return {k: v for k, v in draft.items() if k[0].startswith(SPOKEN) == spoken}
 
-    rows = ["| Language | Read, previous draft | Read | Spontaneous, previous draft | Spontaneous |",
-            "| --- | ---: | ---: | ---: | ---: |"]
+    rows = ["| Language | Read | Spontaneous |", "| --- | ---: | ---: |"]
     for lang in [*sorted({k[1] for k in draft}), None]:
-        cells = [f"{ratio(part(t, s), lang=lang):.2f}" for s in (False, True) for t in (previous, draft)]
-        rows.append(f"| {lang or '**All**'} | {cells[0]} | **{cells[1]}** | {cells[2]} | **{cells[3]}** |")
+        cells = [f"{ratio(part(s), lang=lang):.2f}" for s in (False, True)]
+        rows.append(f"| {lang} | {cells[0]} | {cells[1]} |" if lang else f"| **All** | **{cells[0]}** | **{cells[1]}** |")
     return "\n".join(rows)
 
 
@@ -82,12 +69,13 @@ def engine_table(rows):
 
 
 def faster(theirs, ours):
-    return f"{100 * (theirs / ours - 1):.0f}% ({theirs / ours:.1f}x)"
+    return f"{ours:.1f} ms, {100 * (theirs / ours - 1):.0f}% faster"
 
 
 def versus_table(rows):
-    out = ["| Recording | Batch | tsplash | tsplash with this draft |", "| --- | ---: | ---: | ---: |"]
-    out += [f"| {rec} | {batch} | {faster(cpp, plain)} | **{faster(cpp, draft)}** |"
+    out = ["| Recording | Batch | transcribe.cpp | tsplash, no draft | tsplash, this draft |",
+           "| --- | ---: | ---: | ---: | ---: |"]
+    out += [f"| {rec} | {batch} | {cpp:.1f} ms | {faster(cpp, plain)} | **{faster(cpp, draft)}** |"
             for rec, batch, cpp, plain, draft in rows]
     return "\n".join(out)
 
@@ -126,23 +114,22 @@ def card(name, out):
     accept = f"""Held-out audio, {sum(test.values()):.1f} hours, {config['num_proposals']} proposals, both modes.
 Read speech is from the datasets' official test splits. Spontaneous speech is from recordings (YouTube, People's Speech)
 or speakers (VoxPopuli) kept out of training; YODAS does not name channels, so a speaker can be in both.
-{left_out} clips whose text also occurs in training are left out. A value of 1 means no gain. "Previous draft" is the one
-published here before, in format version 1, {OLD_TRAINING[name]}.
+{left_out} clips whose text also occurs in training are left out. A value of 1 means no gain.
 
-{spoken_table(draft, read(EVAL / f"{name}-previous-test.json"))}
+{spoken_table(draft)}
 
 Arabic, Greek, Korean, Vietnamese and Chinese have fewer than ten spontaneous recordings each, so their numbers are
-rough. With 7 proposals the mean over everything is {ratio(fewer):.2f} rather than {ratio(draft):.2f}: use 15."""
+rough. With 7 proposals the mean over everything is {ratio(fewer):.2f} rather than {ratio(draft):.2f}."""
     layers, reads = config["num_hidden_layers"], config["target_layers"]
     front = "\n".join(["---", "license: apache-2.0", f"base_model: {repo}", "language:", *(f"- {x}" for x in langs),
                        "datasets:", *(f"- {SOURCES[s][1]}" for s in used), "tags:", "- speculative-decoding", "- dflash",
                        "- automatic-speech-recognition", "---"])
     size = (out / "model.safetensors").stat().st_size
     fused = COUNT[len(config["context_layers"])]
-    tested = "Both were tested on a small sample (56 hours, 2,500 steps each)"
+    tested = "Tested on a small sample (56 hours, 2,500 steps each)"
     why = "More is slower here: the target has only 8"
     if name == "nano":
-        tested = "Both were tested with the 2B only, on a small sample (56 hours, 2,500 steps each)"
+        tested = "Tested with the 2B only, on a small sample (56 hours, 2,500 steps each)"
         why = "Chosen on the 2B, where more was slower; Nano has only 4"
     return f"""{front}
 # {out.name}
@@ -163,8 +150,7 @@ format (`format_version` {config['format_version']}), such as
 [tsplash](https://github.com/pycxxx/tsplash). The training code and the format are in
 [cohere-transcribe-2.0-dflash](https://github.com/pycxxx/cohere-transcribe-2.0-dflash).
 
-**The format changed from version 1 to 2 on 2026-12-28.** tsplash up to commit `6ee66a7` reads only the draft
-published here before, at revision `{PREVIOUS[name]}`; later ones read only this one.
+It needs a tsplash newer than commit `6ee66a7`.
 
 ```sh
 hf download {repo} --local-dir target
@@ -190,10 +176,17 @@ candidates with rank {config['selector']['rank']}. It is an independent implemen
 
 | | DFlash 2 | This draft | Why |
 | --- | --- | --- | --- |
-| Audio | None; made for language models | Cross-attention to the encoder | The target's decoder never holds the audio |
+| Audio | None; made for language models | Cross-attention to the encoder's output | See below |
 | Draft layers | 5 in most published drafts | {layers} | {why} |
 
-{tested}, in tokens per verification pass:
+### Why the draft needs the encoder's output
+
+A language model's draft can guess the next words from the text so far, which the target's hidden states already sum up.
+In speech recognition the next words are decided by audio that has not been transcribed yet. The target's decoder
+looks that audio up through cross-attention, one token at a time, so its hidden states say little about the words 5 or 15
+positions ahead. Without the audio a draft can only guess from language; with it, the draft can listen ahead.
+
+The difference is large. {tested}, in tokens per verification pass:
 
 | Design | Read | Spontaneous |
 | --- | ---: | ---: |
@@ -202,16 +195,18 @@ candidates with rank {config['selector']['rank']}. It is an independent implemen
 | DFlash with cross-attention, 5 layers | 5.27 | 4.42 |
 | DFlash 2 with cross-attention, 5 layers | 7.00 | 5.44 |
 | **DFlash 2 with cross-attention, 2 layers (this design)** | 5.99 | 4.54 |
-| The design published here before | 4.63 | 3.49 |
+
+At the same size, DFlash 2 goes from 1.75 to 7.00 on read speech with cross-attention. The encoder does not
+run again: the draft reads the keys and values the target has already computed from its output.
 
 Five layers have more tokens accepted, but each pass costs more: timed in MLX on an M5 Pro, two layers came out faster
 per token. The target checks every token, so none of this affects the transcript.
 
-## Faster than transcribe.cpp by
+## Speed: transcribe.cpp, no draft, with this draft
 
 {versus_table(results["versus"][name])}
 
-Faster means speed: 100% faster is half the time. Total time to transcribe a recording against transcribe.cpp
+Total time per recording. Faster means speed, against transcribe.cpp: 100% faster is half the time. transcribe.cpp is
 `fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
 
 ## Tokens per verification pass
@@ -220,7 +215,7 @@ Faster means speed: 100% faster is half the time. Total time to transcribe a rec
 
 By source: {by_source}.
 
-## Measured speedup
+## What the draft adds
 
 In the [tsplash](https://github.com/pycxxx/tsplash) engine (C++ and Metal, int8 weights)
 with 15 proposals, its default, on a {machine}, macOS 27.0.1,
@@ -231,7 +226,7 @@ with 15 proposals, its default, on a {machine}, macOS 27.0.1,
 Medians of 6 runs; the FLEURS row is the mean over 28 test clips in 14 languages, 2 runs each. The transcripts were
 the same with and without the draft in every run.
 
-{VERSUS_PREVIOUS[name]}
+In batches of 8, `--draft-tokens 7` is slightly faster than 15: {FEWER[name]} ms in total.
 
 ## Memory
 
@@ -252,7 +247,7 @@ GPU utilisation peaked at {UTILISATION[name]}.
 {power_table(results["power"][name])}
 
 The draft adds about 60 MB of GPU memory, 105 MB in a batch of 8. It saved energy one recording at a time, and cost
-slightly more in a batch of 8.
+more in a batch of 8.
 
 ## Training
 

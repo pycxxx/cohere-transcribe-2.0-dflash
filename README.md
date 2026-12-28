@@ -53,7 +53,7 @@ of DFlash 2 with two differences:
 
 | | DFlash 2 | These drafts | Why |
 | --- | --- | --- | --- |
-| Audio | None; made for language models | Cross-attention to the encoder's output | The target's decoder never holds the audio |
+| Audio | None; made for language models | Cross-attention to the encoder's output | The next words are decided by audio that is not transcribed yet, not by the text so far |
 | Draft layers | 5 in most published drafts | 2 | More is slower here: the 2B has only 8, Nano 4 |
 
 Compared on a small sample for the 2B (56 hours, 2,500 steps each; `colab/ablation.py`), in tokens per verification pass
@@ -208,10 +208,11 @@ Vietnamese and Chinese have fewer than ten spontaneous recordings each, so those
 The CTC baseline is the target's own word timestamp head as the proposer: its best path is not a usable transcript, so
 it gains nothing.
 
-With 7 proposals the mean over everything is 6.75 rather than 10.53 for the 2B, and 6.37 rather than 9.35 for Nano. Positions of a block see each other, so fewer
-proposals are another pass, not a part of the longer one.
+With 7 proposals the mean over everything is 6.75 rather than 10.53 for the 2B, and 6.37 rather than 9.35 for Nano.
+Positions of a block see each other, so fewer proposals are another pass, not a part of the longer one.
 
-Speculative output equaled one-token greedy decoding on every test transcript tried in FP32 (438 for each target). In BF16 a rounding tie can differ.
+Speculative output equaled one-token greedy decoding on every test transcript tried in FP32 (438 for each target).
+In BF16 a rounding tie can differ.
 
 The drafts were trained on about 1,620 hours each, most of it spontaneous, for 100,000 steps. The 2B's version 1 draft
 had the same audio and steps; Nano's had only 195 hours of read speech and 20,000 steps, so its gain comes from the data
