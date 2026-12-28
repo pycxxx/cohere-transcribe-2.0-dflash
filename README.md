@@ -70,22 +70,19 @@ with 15 proposals, and the decoder's estimated time a token from passes timed in
 
 ## Results
 
-### Compared with transcribe.cpp
+### Compared with transcribe.cpp and mlx-audio
 
-One recording at a time, tsplash with a draft is **189 to 206% faster than transcribe.cpp** on the 2B and
-**274 to 304% faster** on Nano; without a draft, 68 to 71% and 86 to 89%.
+| Model | Recording | transcribe.cpp | mlx-audio | tsplash | tsplash with a draft | Faster than transcribe.cpp | Faster than mlx-audio |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2B | English, 35.3 s | 380.2 ms | 338.8 ms | 226.6 ms | **126.1 ms** | **202%** | **169%** |
+| 2B | Chinese, 31.1 s | 269.4 ms | 230.2 ms | 159.9 ms | **95.0 ms** | **184%** | **142%** |
+| Nano | English, 35.3 s | 176.5 ms | 161.6 ms | 95.7 ms | **44.3 ms** | **298%** | **265%** |
+| Nano | Chinese, 31.1 s | 125.9 ms | 105.0 ms | 66.8 ms | **33.8 ms** | **272%** | **211%** |
 
-| Model | Recording | Batch | tsplash | tsplash with a draft |
-| --- | --- | ---: | ---: | ---: |
-| 2B | English, 35.3 s | 1 | 68% (1.7x) | **206% (3.1x)** |
-| 2B | Chinese, 31.1 s | 1 | 71% (1.7x) | **189% (2.9x)** |
-| 2B | Chinese, 31.1 s | 8 | 193% (2.9x) | **211% (3.1x)** |
-| Nano | English, 35.3 s | 1 | 86% (1.9x) | **304% (4.0x)** |
-| Nano | Chinese, 31.1 s | 1 | 89% (1.9x) | **274% (3.7x)** |
-| Nano | Chinese, 31.1 s | 8 | 348% (4.5x) | **366% (4.7x)** |
-
-Faster means speed: 100% faster is half the time. Total time to transcribe a recording against transcribe.cpp
-`fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
+Time to transcribe one recording, and how much faster tsplash is with a draft: 100% faster is half the time. All use 8-bit
+weights: transcribe.cpp `fcdf11ce` with Q8_0, and mlx-audio 0.6.13 with `mlx-community`'s 8-bit conversions. Measured on
+a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory;
+[tsplash's benchmarks](https://github.com/pycxxx/tsplash/blob/main/docs/benchmarks.md) have the method and batches of 8.
 
 ### Measured speed
 

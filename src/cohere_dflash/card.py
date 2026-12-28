@@ -12,6 +12,10 @@ EVAL = Path("outputs/eval")
 ENGINE = Path("docs/engine-results.json")
 FEWER = {"2b": "115.9 and 84.9", "nano": "36.6 and 25.0"}       # ms in batches of 8 with 7 proposals
 UTILISATION = {"2b": "96 to 100% in every row", "nano": "95 to 100%, but 81% with the draft on one Chinese recording"}
+PODCAST = """
+A 40-minute Chinese podcast, as a whole command with loading: transcribe.cpp 30.5 s, mlx-audio 29.4 s, tsplash with this
+draft **8.9 s**.
+"""
 COUNT = {4: "four", 5: "five"}
 NAMES = {"2b": "Cohere Transcribe 2", "nano": "Cohere Transcribe 2 Nano"}
 SOURCES = {
@@ -69,14 +73,16 @@ def engine_table(rows):
 
 
 def faster(theirs, ours):
-    return f"{ours:.1f} ms, {100 * (theirs / ours - 1):.0f}% faster"
+    return f"**{100 * (theirs / ours - 1):.0f}%**" if theirs else "-"
 
 
 def versus_table(rows):
-    out = ["| Recording | Batch | transcribe.cpp | tsplash, no draft | tsplash, this draft |",
-           "| --- | ---: | ---: | ---: | ---: |"]
-    out += [f"| {rec} | {batch} | {cpp:.1f} ms | {faster(cpp, plain)} | **{faster(cpp, draft)}** |"
-            for rec, batch, cpp, plain, draft in rows]
+    out = ["| Recording | Batch | transcribe.cpp | mlx-audio | tsplash, no draft | tsplash, this draft | "
+           "Faster than transcribe.cpp | Faster than mlx-audio |",
+           "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    out += [f"| {rec} | {batch} | {cpp:.1f} ms | {f'{mlx:.1f} ms' if mlx else '-'} | {plain:.1f} ms | "
+            f"**{draft:.1f} ms** | {faster(cpp, draft)} | {faster(mlx, draft)} |"
+            for rec, batch, cpp, mlx, plain, draft in rows]
     return "\n".join(out)
 
 
@@ -202,13 +208,14 @@ run again: the draft reads the keys and values the target has already computed f
 Five layers have more tokens accepted, but each pass costs more: timed in MLX on an M5 Pro, two layers came out faster
 per token. The target checks every token, so none of this affects the transcript.
 
-## Speed: transcribe.cpp, no draft, with this draft
+## Speed: transcribe.cpp, mlx-audio, no draft, with this draft
 
 {versus_table(results["versus"][name])}
 
-Total time per recording. Faster means speed, against transcribe.cpp: 100% faster is half the time. transcribe.cpp is
-`fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
-
+Total time per recording, and how much faster tsplash is with this draft: 100% faster is half the time. All use 8-bit
+weights: transcribe.cpp `fcdf11ce` with Q8_0, and mlx-audio 0.6.13 with `mlx-community`'s 8-bit conversion, which
+has no batches for this model. Medians, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
+{PODCAST if name == "2b" else ""}
 ## Tokens per verification pass
 
 {accept}
