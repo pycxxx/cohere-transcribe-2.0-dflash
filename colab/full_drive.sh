@@ -1,9 +1,9 @@
 #!/bin/bash
 # On the Mac: get a GPU (an A100, after ROUNDS refusals an L4), wait for the user to mount Drive, train the draft
-# from the features kept there, fetch the results. Checkpoints go to Drive every 2,500 steps.
-# usage: [ADOPT=1] full_drive.sh OUT_DIR 'RUN_X=...|RUN_Y=...'
+# with SCRIPT (ablation: from the features kept there; full: collect and label first), fetch the results. Checkpoints go to Drive every 2,500 steps.
+# usage: [SCRIPT=full] [ROUNDS=0: only an L4] [ADOPT=1] full_drive.sh OUT_DIR 'RUN_X=...|RUN_Y=...'
 set -u
-out=$1 vars=$2 s=dflash-full rounds=${ROUNDS:-3} started=
+out=$1 vars=$2 s=dflash-full rounds=${ROUNDS:-3} script=${SCRIPT:-ablation} started=
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p "$out"
 say() { echo "$(date +%H:%M:%S) $*"; }
 colab() { perl -e 'alarm shift; exec @ARGV' "${T:-180}" colab "$@"; }     # a reply can get lost: never wait for ever
@@ -11,7 +11,7 @@ py() { colab exec -s $s --timeout "${2:-60}" <<<"$1" 2>&1; }
 # Once training runs, losing touch must not end it: the VM releases itself.
 release() { [ "$started" ] && { say "left running"; return; }; colab stop -s $s 2>&1 | tail -1; colab sessions 2>&1 | tail -2; }
 trap release EXIT; trap 'exit 1' INT TERM
-COPYFILE_DISABLE=1 tar czf "$out/code.tgz" -C "$here/.." src -C "$here" ablation.py
+COPYFILE_DISABLE=1 tar czf "$out/code.tgz" -C "$here/.." src -C "$here" "$script.py"
 round=1
 # ADOPT=1: take over a runtime opened in the browser, whichever of the two GPUs it got.
 while [ "${ADOPT:-}" ]; do
@@ -43,24 +43,24 @@ again() {       # again WANTED COMMAND...: up to ten tries until the output has 
 T=400 again "PREPARED" colab exec -s $s --timeout 350 -f "$here/full_prep.py" || { say "not prepared"; exit 1; }
 again Uploaded colab upload -s $s "$out/code.tgz" /content/code.tgz || exit 1
 say "WAITING FOR DRIVE: colab drivemount -s $s"
-until T=60 py 'import os; print("MOUNTED" if os.path.isdir("/content/drive/MyDrive/dflash-2b-spoken") else "not yet")' 30 | grep -q MOUNTED; do
+until T=60 py 'import os; print("MOUNTED" if os.path.isdir("/content/drive/MyDrive") else "not yet")' 30 | grep -q MOUNTED; do
   l=$(colab sessions 2>&1) && echo "$l" | grep -q "No active sessions" && { say "the VM is gone"; exit 1; }; sleep 10
 done
 say "DRIVE MOUNTED"
 [ $gpu = L4 ] && vars="$vars|RUN_LIMIT=14" || vars="$vars|RUN_LIMIT=7"
-VARS="$vars" perl -pe 's/ENV/$ENV{VARS}/' "$here/full_start.py" > "$out/start.py"
+VARS="$vars" SCRIPT=$script perl -pe 's/ENV/$ENV{VARS}/; s/SCRIPT/$ENV{SCRIPT}/g' "$here/full_start.py" > "$out/start.py"
 again STARTED colab exec -s $s --timeout 120 -f "$out/start.py" || exit 1
 started=1
 miss=0
 while :; do
   sleep 60
-  r=$(py 'import subprocess; print(subprocess.run("cd /content/work; ls SAVED; tail -n 25 ablation.log; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader; free -g | sed -n 2p; df -h /content | tail -1", shell=True, capture_output=True, text=True).stdout)')
+  r=$(py 'import subprocess; print(subprocess.run("cd /content/work; ls SAVED; tail -n 25 *.log; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader; free -g | sed -n 2p; df -h /content | tail -1", shell=True, capture_output=True, text=True).stdout)')
   case "$r" in *MiB*) miss=0; echo "$r" > "$out/progress.txt";; *) miss=$((miss + 1)); say "no answer: $(echo "$r" | tail -1 | cut -c1-200)";; esac
   [ $miss -ge 60 ] && { say "lost touch with the VM"; exit 1; }
   if [ $miss -ge 5 ] && l=$(colab sessions 2>&1) && echo "$l" | grep -q "No active sessions"; then say "the VM is gone"; exit 1; fi
   case "$r" in SAVED*) break;; esac
 done
-py 'import subprocess; subprocess.run("cd /content/work && tar cf /content/out.tar ablation.log result.json runs/*/log.txt runs/*/args.json runs/*/best; cd /content && split -b 40m out.tar out.part.", shell=True); print("packed")' | tail -1
+py 'import subprocess; subprocess.run("cd /content/work && tar cf /content/out.tar $(ls -d *.log result.json hours.json data/overlap.json data/features/nano/dev data/features/nano/test run/log.txt run/args.json run/best runs/*/log.txt runs/*/args.json runs/*/best 2>/dev/null); cd /content && split -b 40m out.tar out.part.", shell=True); print("packed")' | tail -1
 for p in $(py 'import glob; print("PARTS", *sorted(glob.glob("/content/out.part.*")))' | sed -n 's/^PARTS//p'); do
   for i in 1 2 3; do colab download -s $s "$p" "$out/$(basename "$p")" 2>&1 | grep -q Downloaded && break; done
 done

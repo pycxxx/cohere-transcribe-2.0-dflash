@@ -1,4 +1,5 @@
-"""The whole training run on a Colab VM: collect, label, train, evaluate. Packed into a notebook by notebook.py.
+"""The whole training run on a Colab VM: collect, label, train, evaluate. Packed into a notebook by notebook.py,
+or started from the Mac by full_drive.sh.
 
 Everything finished is copied to KEEP (Google Drive), and a new VM goes on from there. The VM releases itself at
 the end, on an error, when nothing has happened for STALL minutes, and after LIMIT hours.
@@ -15,12 +16,12 @@ from pathlib import Path
 
 E = os.environ.get
 TARGET, STEPS = E("RUN_TARGET", "2b"), int(E("RUN_STEPS", "100000"))
-WORK, KEEP = Path(E("RUN_WORK", "/content/work")), Path(E("RUN_KEEP", "/content/drive/MyDrive/dflash-2b-spoken"))
+WORK, KEEP = Path(E("RUN_WORK", "/content/work")), Path(E("RUN_KEEP", f"/content/drive/MyDrive/dflash-{TARGET}-spoken"))
 SMALL = E("RUN_SMALL", "").split()           # these spoken packs only, to try the script out
 SMALL_ARGS = E("RUN_SMALL_ARGS", "").split()
-OLD_DRAFT = E("RUN_OLD", "pycxxx/cohere-transcribe-2.0-dflash")
-LAYERS = E("RUN_LAYERS", "3,7")
-STALL, LIMIT = 45, 14
+OLD_DRAFT = E("RUN_OLD", f"pycxxx/cohere-transcribe-2.0-{'' if TARGET == '2b' else TARGET + '-'}dflash")
+LAYERS, CONTEXT = {"2b": ("3,7", "1,2,3,4,5"), "nano": ("1,3", "0,1,2,3")}[TARGET]
+STALL, LIMIT = 45, float(E("RUN_LIMIT", "14"))      # minutes, hours
 COLAB = "google.colab" in sys.modules or Path("/content").exists()
 PY = sys.executable
 env = os.environ | {"PYTHONPATH": str(WORK / "src"), "HF_HUB_DISABLE_PROGRESS_BARS": "1", "DFLASH_CODEC": "FLAC",
@@ -79,9 +80,11 @@ def finish(p):
 
 
 def copy(src, dst):
+    """In plain reads: one large request, as `copyfile` makes, has Drive's client hold the whole file in memory."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".tmp")
-    shutil.copyfile(src, tmp)
+    with open(src, "rb") as a, open(tmp, "wb") as b:
+        shutil.copyfileobj(a, b, 8 << 20)
     tmp.replace(dst)
 
 
@@ -139,6 +142,16 @@ def keep_run():
     keep_logs()
 
 
+def hours_by_source():
+    h = {}
+    for f in (WORK / FEATURES).glob("*/*.jsonl"):
+        split = h.setdefault(f.parent.name, {})
+        for r in map(json.loads, open(f)):
+            k = f"{r['source']}/{r['lang']}"
+            split[k] = split.get(k, 0) + r["seconds"] / 3600
+    return h
+
+
 def hours():
     h = {}
     for f in (WORK / FEATURES / "train").glob("*.jsonl"):
@@ -152,7 +165,7 @@ def collect_and_label():
         return say("collected and labelled before")
     memory = int(subprocess.run("nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits", shell=True,
                                 capture_output=True, text=True).stdout.split()[0]) if COLAB else 16000
-    workers = max(1, min(3, memory // 19000)) if not SMALL else 2
+    workers = max(1, min(3, memory // (19000 if TARGET == "2b" else 10000))) if not SMALL else 2
     sources = [start("spoken", "cohere_dflash.spoken", *SMALL_ARGS, *SMALL)]
     if not SMALL:
         sources.append(start("read", "cohere_dflash.data"))
@@ -183,8 +196,8 @@ def collect_and_label():
 
 
 def train():
-    p = start("train", "cohere_dflash.cuda.train", TARGET, "run", "--layers", LAYERS, "--steps", STEPS, "--log-every",
-              min(500, STEPS // 2), "--eval-every", min(2500, STEPS // 2))
+    p = start("train", "cohere_dflash.cuda.train", TARGET, "run", "--layers", LAYERS, "--context", CONTEXT, "--dflash", 2,
+              "--rank", 256, "--steps", STEPS, "--log-every", min(500, STEPS // 2), "--eval-every", min(2500, STEPS // 2))
     size = 0
     while p.poll() is None:
         time.sleep(5)
@@ -214,7 +227,8 @@ def main():
     finish(start("eval", "cohere_dflash.cuda.evaluate", TARGET, "test", "result.json", OLD_DRAFT, "run/best"))
     copy(WORK / "result.json", KEEP / "result.json")
     copy(WORK / "data/overlap.json", KEEP / "overlap.json")
-    (KEEP / "hours.json").write_text(json.dumps(h))
+    (WORK / "hours.json").write_text(json.dumps(hours_by_source()))
+    copy(WORK / "hours.json", KEEP / "hours.json")
     say("ALL DONE")
 
 
@@ -233,6 +247,11 @@ finally:
             from google.colab import drive
 
             drive.flush_and_unmount()
+            (WORK / "SAVED").touch()
+            until = time.time() + 60 * float(E("RUN_HOLD", "0"))       # for the results to be fetched
+            while time.time() < until and not (WORK / "FETCHED").exists():
+                moved = time.time()
+                time.sleep(5)
         finally:
             release()
     if failed:
